@@ -62,6 +62,50 @@ for (const [platform, id] of [
 const n = await step('search by name', () => channel('youtube', 'Veritasium'));
 if (n.out) say('channel by name "Veritasium"', `${n.out.channel?.id} · ${n.out.videos.length} videos`);
 
+// The deployed API itself (Cloudflare Worker), asked the way the app asks it
+const API_URL = process.env.API_URL;
+if (API_URL) {
+  const ask = async (params) => {
+    const url = new URL(API_URL);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    const t = Date.now();
+    const res = await fetch(url, { headers: { Origin: 'https://custered33-del.github.io' } });
+    const text = await res.text();
+    let j = {};
+    try {
+      j = JSON.parse(text);
+    } catch {
+      /* not JSON: Cloudflare error page */
+    }
+    return { status: res.status, cors: res.headers.get('access-control-allow-origin'), j, text, ms: Date.now() - t };
+  };
+  let longId = null;
+  for (const [label, params] of [
+    ['search', { op: 'search', q: 'skateboarding' }],
+    ['tiktok account', { op: 'search', q: 'khaby.lame' }],
+    ['channel @MrBeast', { op: 'channel', platform: 'youtube', id: '@MrBeast' }],
+    ['channel tiktok', { op: 'channel', platform: 'tiktok', id: 'zachking' }],
+  ]) {
+    try {
+      const r = await ask(params);
+      const v = r.j.videos || [];
+      longId = longId || v.find((x) => x.platform === 'youtube' && x.format === 'long')?.video_id;
+      const line = `HTTP ${r.status}, CORS ${r.cors || 'missing'}: ${v.length} videos (${count(v, 'short')} shorts, ${count(v, 'long')} long, ${v.filter((x) => x.platform === 'tiktok').length} TikToks), ${(r.j.channels || r.j.related || []).length} channels, next: ${r.j.next ? 'yes' : 'no'} in ${r.ms} ms${r.status >= 400 ? ' · ' + r.text.slice(0, 160).replace(/\s+/g, ' ') : ''}`;
+      (r.status === 200 && v.length ? say : warn)(`live API ${label}`, line);
+      if (label === 'search' && r.j.next) {
+        const m = await ask({ op: 'more', token: r.j.next });
+        say('live API more', `HTTP ${m.status}: ${(m.j.videos || []).length} more videos in ${m.ms} ms`);
+      }
+    } catch (err) {
+      warn(`live API ${label}`, `failed: ${err?.message || err}`);
+    }
+  }
+  if (longId) {
+    const r = await ask({ op: 'related', v: longId });
+    (r.status === 200 ? say : warn)('live API related', `HTTP ${r.status}: ${(r.j.videos || []).length} videos, ${(r.j.channels || []).length} channels in ${r.ms} ms`);
+  }
+}
+
 if (!ok) {
   console.log('::error::the live search found nothing; YouTube may have changed its page layout');
   process.exit(1);

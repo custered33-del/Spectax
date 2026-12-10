@@ -1,8 +1,8 @@
 /**
- * Talks to Spectax's scraper API (server/, a CloudBase cloud function) for live
+ * Talks to Spectax's scraper API (server/, a Cloudflare Worker) for live
  * search across YouTube and TikTok, channel pages and related videos.
  *
- * Set VITE_API_URL to the function's address. Without it these features say so
+ * Set VITE_API_URL to the Worker's address. Without it these features say so
  * honestly instead of pretending: everything else keeps working from the catalog.
  */
 import { expandRow } from './catalogRows.js';

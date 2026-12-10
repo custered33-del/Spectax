@@ -1,8 +1,0 @@
-{
-  "name": "spectax-api",
-  "version": "1.0.0",
-  "private": true,
-  "description": "Spectax live search / channel scraper (CloudBase cloud function). Built by `npm run build:api`.",
-  "main": "index.js",
-  "engines": { "node": ">=18" }
-}

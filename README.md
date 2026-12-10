@@ -127,14 +127,9 @@ Search, channel pages and *Up next* go beyond the catalog through a small scrape
 
 Run it locally with `npm run api` (port 8787), and start the app with `VITE_API_URL=http://localhost:8787 npm run dev`. Without `VITE_API_URL` the app says live search isn't connected and searches the catalog only.
 
-**Deploy on Tencent CloudBase:** create the environment in the **Singapore** region (`ap-singapore`). Mainland-China regions can't reach YouTube or TikTok.
+**Live on Cloudflare Workers (free):** the API runs as the Worker `spectax-api` at `https://spectax-api.image-gen-cloud.workers.dev/`. The Pages build points the app at it, unless the repo variable `VITE_API_URL` names another address. To update it after changing `server/`, run `npm run deploy:worker` with a Cloudflare API token (made from the *Edit Cloudflare Workers* template) in `CLOUDFLARE_API_TOKEN`. The script builds `cloudflare/worker.js`, uploads it, switches on its workers.dev address and prints the URL.
 
-1. Run `npm run build:api` to bundle `server/` into `cloudfunctions/spectax-api/index.js`.
-2. Run `ENV_ID=<your env id> tcb fn deploy spectax-api` (settings in [`cloudbaserc.json`](cloudbaserc.json): Node 18, 30 s timeout).
-3. Turn on HTTP access for the function.
-4. Set the repo variable `VITE_API_URL` to its address.
-
-Every push also runs `scripts/scraper-selftest.mjs` in Actions against the real sites, so the log shows whether search, channels and related still work.
+Every push also runs `scripts/scraper-selftest.mjs` in Actions. It tests the scraper against the real sites, then asks the live Worker the way the app does, so the log shows whether search, channels and related still work.
 
 **Add sources:** in `sources.mjs`, add `['Name', '@handle', ['tags']]` (or a `UC…` channel id) for YouTube, or `['username', ['tags']]` for TikTok, and push. Each run prints one line per source in the Actions log, so a wrong handle shows up as a warning.
 

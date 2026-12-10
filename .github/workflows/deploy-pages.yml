@@ -52,7 +52,8 @@ jobs:
           BASE_PATH: /${{ env.REPO_NAME }}/
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          # the live-search scraper on Cloudflare Workers (server/, deployed by scripts/deploy-worker.mjs)
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://spectax-api.image-gen-cloud.workers.dev/' }}
       - name: SPA fallback for deep links (/explore, /watch/…)
         run: cp dist/index.html dist/404.html
       - uses: actions/configure-pages@v5
@@ -73,6 +74,8 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/scraper-selftest.mjs
+        env:
+          API_URL: ${{ vars.VITE_API_URL || 'https://spectax-api.image-gen-cloud.workers.dev/' }}
 
   deploy:
     needs: build

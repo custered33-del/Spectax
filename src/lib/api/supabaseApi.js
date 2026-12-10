@@ -49,7 +49,7 @@ export const supabaseApi = {
 
   /**
    * Live search results join this visit's feed. (Sharing them into the videos
-   * table for everyone comes with the CloudBase backend.)
+   * table for everyone would need a shared backend.)
    */
   async importVideos(rows) {
     const all = rows.map((r) => ({ ...r, id: videoKey(r), comment_count: 0, added_by: null }));

@@ -10,4 +10,4 @@ supabase/.temp
 public/catalog.json
 public/catalog-*.json
 public/channels.json
-cloudfunctions/spectax-api/index.js
+cloudflare/worker.js

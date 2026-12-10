@@ -107,10 +107,11 @@ async function youtubeSearch(q) {
 
 // The app gets one opaque string back for "more"; inside are YouTube's own
 // continuation token and the page's client key/version.
-const packToken = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+// btoa/atob (not Buffer) so this runs on Cloudflare Workers as well as Node; the contents are plain ASCII
+const packToken = (o) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function unpackToken(s) {
   try {
-    const o = JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+    const o = JSON.parse(atob(s.replace(/-/g, '+').replace(/_/g, '/')));
     if (typeof o.t === 'string' && /^[\w-]{20,60}$/.test(o.k || '') && /^[\d.]{3,20}$/.test(o.v || '')) return o;
   } catch {
     /* fall through */

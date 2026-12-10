@@ -1,6 +1,6 @@
 /**
  * The one HTTP entry point for Spectax's scraper, shared by the local dev server
- * (server/dev.mjs) and the CloudBase cloud function (server/cloudbase.mjs).
+ * (server/dev.mjs) and the Cloudflare Worker (server/worker.mjs).
  *
  *   GET ?op=search&q=…                    YouTube + TikTok results for a search
  *   GET ?op=more&token=…                  the next page of a search
@@ -23,7 +23,9 @@ const DEFAULT_ORIGINS = ['https://custered33-del.github.io', 'http://localhost:5
 const cache = new Map(); // key → { at, body }
 const hits = new Map(); // ip → [timestamps]
 
-export function allowedOrigins(env = process.env) {
+const nodeEnv = () => globalThis.process?.env || {};
+
+export function allowedOrigins(env = nodeEnv()) {
   const list = String(env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
@@ -86,7 +88,7 @@ export function route(params) {
  * @param {{method:string, query:URLSearchParams, origin?:string, ip?:string}} req
  * @returns {Promise<{status:number, headers:object, body:string}>}
  */
-export async function handle({ method, query, origin, ip = 'unknown' }, env = process.env) {
+export async function handle({ method, query, origin, ip = 'unknown' }, env = nodeEnv()) {
   const headers = { ...cors(origin, env), 'Content-Type': 'application/json; charset=utf-8' };
   const reply = (status, obj, extra = {}) => ({ status, headers: { ...headers, ...extra }, body: JSON.stringify(obj) });
 

@@ -1,20 +1,19 @@
 /**
  * Bundles the scraper API (server/*.mjs + the shared parsers it imports) into one
- * CommonJS file for a CloudBase cloud function: cloudfunctions/spectax-api/index.js
+ * ES module for Cloudflare Workers: cloudflare/worker.js
  *
- *   npm run build:api
- *   tcb fn deploy spectax-api -e <envId> -r ap-singapore     (see cloudbaserc.json)
+ *   npm run build:worker
+ *   npm run deploy:worker     (build + put live, see scripts/deploy-worker.mjs)
  */
 import { build } from 'rolldown';
 
 await build({
-  input: 'server/cloudbase.mjs',
-  platform: 'node',
+  input: 'server/worker.mjs',
+  platform: 'browser',
   output: {
-    file: 'cloudfunctions/spectax-api/index.js',
-    format: 'cjs',
-    exports: 'named',
+    file: 'cloudflare/worker.js',
+    format: 'esm',
     banner: '/* Spectax scraper API: built from server/ by scripts/build-api.mjs. Do not edit by hand. */',
   },
 });
-console.log('Built cloudfunctions/spectax-api/index.js');
+console.log('Built cloudflare/worker.js');
