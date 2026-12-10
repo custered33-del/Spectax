@@ -196,6 +196,7 @@ See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is uni
 
 ## 6. Deploy and install
 
+- **GitHub Pages (free, already wired up):** `.github/workflows/deploy-pages.yml` builds and deploys on every push. One-time setup: go to **repo Settings → Pages → Source: GitHub Actions**. The app goes live at `https://<user>.github.io/<repo>/`. To leave Demo Mode, add the repo *variables* `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under **Settings → Secrets and variables → Actions → Variables**.
 - **Vercel:** import the repo. `vercel.json` handles SPA rewrites. Add the two `VITE_` env vars.
 - **Netlify:** the build command is `npm run build` and the publish directory is `dist`. `public/_redirects` handles SPA routing.
 - **Install on Android:** open the site in Chrome and choose **Install app**. Spectax also shows up in the Share sheet, so you can share a link straight into it.

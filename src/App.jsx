@@ -18,7 +18,7 @@ import { Logo } from './components/icons.jsx';
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || undefined}>
       <AuthProvider>
         <UIProvider>
           <SpectaxProvider>

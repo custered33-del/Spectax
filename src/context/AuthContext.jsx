@@ -10,6 +10,7 @@ import { ensureLocalUser } from '../lib/api/localApi.js';
  */
 const AuthContext = createContext(null);
 const LOCAL_USER_KEY = 'spectax:local-user';
+const APP_URL = () => new URL(import.meta.env.BASE_URL, window.location.origin).href;
 
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ status: 'loading', mode: null, user: null, profile: null, notice: null });
@@ -89,7 +90,7 @@ export function AuthProvider({ children }) {
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { data: { username }, emailRedirectTo: window.location.origin },
+          options: { data: { username }, emailRedirectTo: APP_URL() },
         });
         if (error) throw error;
         return { needsConfirmation: !data.session };
@@ -98,7 +99,7 @@ export function AuthProvider({ children }) {
       async signInWithGoogle() {
         const { error } = await supabase.auth.signInWithOAuth({
           provider: 'google',
-          options: { redirectTo: window.location.origin },
+          options: { redirectTo: APP_URL() },
         });
         if (error) throw error;
       },
@@ -116,13 +117,13 @@ export function AuthProvider({ children }) {
 
       /** Guest → permanent account (email link; Google needs Manual Linking enabled). */
       async linkEmail(email) {
-        const { error } = await supabase.auth.updateUser({ email }, { emailRedirectTo: window.location.origin });
+        const { error } = await supabase.auth.updateUser({ email }, { emailRedirectTo: APP_URL() });
         if (error) throw error;
       },
       async linkGoogle() {
         const { error } = await supabase.auth.linkIdentity({
           provider: 'google',
-          options: { redirectTo: window.location.origin },
+          options: { redirectTo: APP_URL() },
         });
         if (error) throw error;
       },

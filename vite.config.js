@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// '/' locally and on Vercel/Netlify; '/Spectax/' on GitHub Pages (set by the deploy workflow).
+const base = process.env.BASE_PATH || '/';
+
 export default defineConfig({
+  base,
   plugins: [
     react(),
     tailwindcss(),
@@ -15,9 +19,9 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'manifest.json', 'icons/*.png'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,json}'],
-        navigateFallback: '/index.html',
+        navigateFallback: `${base}index.html`,
         // Never hijack Supabase auth / OAuth callbacks.
-        navigateFallbackDenylist: [/^\/auth\/v1/, /^\/rest\/v1/, /^\/functions\/v1/],
+        navigateFallbackDenylist: [/\/auth\/v1/, /\/rest\/v1/, /\/functions\/v1/],
         runtimeCaching: [
           {
             // Video thumbnails (YouTube, Twitch, TikTok CDNs)
