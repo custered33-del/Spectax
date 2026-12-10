@@ -1,0 +1,122 @@
+/**
+ * The one HTTP entry point for Spectax's scraper, shared by the local dev server
+ * (server/dev.mjs) and the CloudBase cloud function (server/cloudbase.mjs).
+ *
+ *   GET ?op=search&q=…                    YouTube + TikTok results for a search
+ *   GET ?op=more&token=…                  the next page of a search
+ *   GET ?op=channel&platform=youtube&id=… UC… id, @handle or a channel's name
+ *   GET ?op=channel&platform=tiktok&id=…  TikTok username
+ *   GET ?op=related&v=…                   videos YouTube shows next to one
+ *
+ * Every input is checked against a strict pattern, so this can only ever reach
+ * fixed YouTube / TikTok pages. Answers are cached for a few minutes and each
+ * caller gets a fair share of requests.
+ */
+import * as scraper from './scraper.mjs';
+
+const RX = scraper.RX;
+const NAME = /^[^\u0000-\u001f<>]{1,80}$/;
+const CACHE_MS = 10 * 60 * 1000;
+const RATE = { windowMs: 60 * 1000, max: 40 };
+const DEFAULT_ORIGINS = ['https://custered33-del.github.io', 'http://localhost:5173', 'http://localhost:4173'];
+
+const cache = new Map(); // key → { at, body }
+const hits = new Map(); // ip → [timestamps]
+
+export function allowedOrigins(env = process.env) {
+  const list = String(env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length ? list : DEFAULT_ORIGINS;
+}
+
+function cors(origin, env) {
+  const allowed = allowedOrigins(env);
+  const h = { Vary: 'Origin', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Max-Age': '86400' };
+  if (origin && allowed.includes(origin)) h['Access-Control-Allow-Origin'] = origin;
+  return h;
+}
+
+function limited(ip, now = Date.now()) {
+  const list = (hits.get(ip) || []).filter((t) => now - t < RATE.windowMs);
+  list.push(now);
+  hits.set(ip, list);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < RATE.windowMs)) hits.delete(k);
+  return list.length > RATE.max;
+}
+
+/** Checks the query; → { key, run } or { error }. */
+export function route(params) {
+  const op = params.get('op');
+  if (op === 'search') {
+    const q = String(params.get('q') || '').trim();
+    if (!q || q.length > 100 || !NAME.test(q)) return { error: 'q: 1–100 characters' };
+    return { key: `search:${q.toLowerCase()}`, run: () => scraper.search(q) };
+  }
+  if (op === 'more') {
+    const token = String(params.get('token') || '');
+    if (!RX.token.test(token)) return { error: 'bad token' };
+    return { key: `more:${token}`, run: () => scraper.more(token) };
+  }
+  if (op === 'channel') {
+    const platform = params.get('platform');
+    const id = String(params.get('id') || '').trim();
+    if (platform === 'tiktok') {
+      const user = id.replace(/^@/, '');
+      if (!RX.tiktokUser.test(user)) return { error: 'bad TikTok username' };
+      return { key: `tt:${user.toLowerCase()}`, run: () => scraper.channel('tiktok', user) };
+    }
+    if (platform === 'youtube') {
+      if (!(RX.channelId.test(id) || RX.handle.test(id) || NAME.test(id))) return { error: 'bad channel' };
+      return { key: `yt:${id.toLowerCase()}`, run: () => scraper.channel('youtube', id) };
+    }
+    return { error: 'platform: youtube or tiktok' };
+  }
+  if (op === 'related') {
+    const v = String(params.get('v') || '');
+    if (!RX.videoId.test(v)) return { error: 'bad video id' };
+    return { key: `rel:${v}`, run: () => scraper.related(v) };
+  }
+  return { error: 'op: search, more, channel or related' };
+}
+
+/**
+ * Platform-neutral handler.
+ * @param {{method:string, query:URLSearchParams, origin?:string, ip?:string}} req
+ * @returns {Promise<{status:number, headers:object, body:string}>}
+ */
+export async function handle({ method, query, origin, ip = 'unknown' }, env = process.env) {
+  const headers = { ...cors(origin, env), 'Content-Type': 'application/json; charset=utf-8' };
+  const reply = (status, obj, extra = {}) => ({ status, headers: { ...headers, ...extra }, body: JSON.stringify(obj) });
+
+  if (method === 'OPTIONS') return { status: 204, headers, body: '' };
+  if (method !== 'GET') return reply(405, { error: 'GET only' });
+  if (origin && !allowedOrigins(env).includes(origin)) return reply(403, { error: 'origin not allowed' });
+  if (query.get('op') === 'ping') return reply(200, { ok: true });
+
+  const r = route(query);
+  if (r.error) return reply(400, { error: r.error });
+
+  const now = Date.now();
+  const hit = cache.get(r.key);
+  if (hit && now - hit.at < CACHE_MS) return { status: 200, headers: { ...headers, 'Cache-Control': 'public, max-age=300' }, body: hit.body };
+  if (limited(ip, now)) return reply(429, { error: 'slow down a little' }, { 'Retry-After': '30' });
+
+  try {
+    const data = await r.run();
+    if (!data) return reply(404, { error: 'not found' });
+    const body = JSON.stringify(data);
+    cache.set(r.key, { at: now, body });
+    if (cache.size > 500) cache.delete(cache.keys().next().value);
+    return { status: 200, headers: { ...headers, 'Cache-Control': 'public, max-age=300' }, body };
+  } catch (err) {
+    return reply(502, { error: 'source unavailable', detail: String(err?.message || err).slice(0, 120) });
+  }
+}
+
+/** For tests. */
+export function _reset() {
+  cache.clear();
+  hits.clear();
+}

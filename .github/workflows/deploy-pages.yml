@@ -52,12 +52,27 @@ jobs:
           BASE_PATH: /${{ env.REPO_NAME }}/
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
       - name: SPA fallback for deep links (/explore, /watch/…)
         run: cp dist/index.html dist/404.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+  # Checks the live-search scraper (server/) against the real YouTube and TikTok.
+  # It never blocks the deploy; its log says what search / channels / related found.
+  scraper-check:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/scraper-selftest.mjs
 
   deploy:
     needs: build

@@ -64,12 +64,17 @@ function walkForVideos(node, found, depth = 0) {
     VIDEO_ID.test(id) && (node.desc != null || node.video != null) && node.uniqueId == null && node.playUrl == null;
   if (looksLikeVideo && !found.has(id)) {
     const stats = node.stats || node.statsV2 || node.statistics || {};
+    const cover = [node.coverUrl, node.originCoverUrl, node.video?.cover, node.video?.originCover, node.cover].find(
+      (u) => typeof u === 'string' && u.startsWith('https://'),
+    );
     found.set(id, {
       id,
       desc: typeof node.desc === 'string' ? node.desc : '',
       views: num(stats.playCount ?? stats.play_count ?? node.playCount),
       createTime: num(node.createTime ?? node.create_time),
       author: typeof node.author === 'string' ? node.author : node.author?.uniqueId || node.authorUniqueId || '',
+      cover: cover || null,
+      private: node.privateItem === true,
     });
   }
   for (const v of Object.values(node)) walkForVideos(v, found, depth + 1);
@@ -83,13 +88,31 @@ export function extractTikTokVideos(html, username = '') {
   const found = new Map();
   for (const b of stateBlobs(html)) if (b.data) walkForVideos(b.data, found);
   const add = (id) => {
-    if (VIDEO_ID.test(id) && !found.has(id)) found.set(id, { id, desc: '', views: 0, createTime: 0, author: '' });
+    if (VIDEO_ID.test(id) && !found.has(id)) found.set(id, { id, desc: '', views: 0, createTime: 0, author: '', cover: null, private: false });
   };
   for (const m of html.matchAll(/\/video\/(\d{18,20})/g)) add(m[1]);
   // Field names TikTok uses for video ids (never for users or sounds)
   for (const m of html.matchAll(/"(?:itemId|aweme_id|videoId|item_id)"\s*:\s*"?(\d{18,20})/g)) add(m[1]);
   const user = username.toLowerCase();
-  return [...found.values()].filter((v) => !v.author || !user || v.author.toLowerCase() === user);
+  return [...found.values()].filter((v) => !v.private && (!v.author || !user || v.author.toLowerCase() === user));
+}
+
+/** The creator's own profile (name, avatar) if the page carries it. */
+export function tiktokProfile(html, username) {
+  const user = username.toLowerCase();
+  let hit = null;
+  const walk = (n, d) => {
+    if (hit || !n || typeof n !== 'object' || d > 40) return;
+    if (Array.isArray(n)) return n.forEach((x) => walk(x, d + 1));
+    if (String(n.uniqueId || '').toLowerCase() === user && (n.nickname || n.avatarThumb || n.avatarLarger)) {
+      const avatar = [n.avatarLarger, n.avatarMedium, n.avatarThumb].find((u) => typeof u === 'string' && u.startsWith('https://'));
+      hit = { name: String(n.nickname || username), avatar: avatar || null, followers: num(n.followerCount ?? n.stats?.followerCount) };
+      return;
+    }
+    for (const v of Object.values(n)) walk(v, d + 1);
+  };
+  for (const b of stateBlobs(html)) if (b.data) walk(b.data, 0);
+  return hit;
 }
 
 /** One-line description of a page for the log: status, size, which state blobs it carried. */
@@ -99,7 +122,7 @@ export function describePage(res, html) {
   return `HTTP ${res.status}, ${Math.round(html.length / 1024)} KB, state: ${blobs.join('+') || 'none'}${title ? `, title "${title.trim()}"` : ''}`;
 }
 
-async function get(url, { json = false, tries = 2 } = {}) {
+export async function get(url, { json = false, tries = 2 } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
@@ -123,7 +146,7 @@ async function get(url, { json = false, tries = 2 } = {}) {
 }
 
 /** oEmbed: TikTok's own word on whether a video is public and embeddable, plus its caption and cover. */
-async function oembed(username, id) {
+export async function oembed(username, id) {
   const url = `https://www.tiktok.com/oembed?url=${encodeURIComponent(`https://www.tiktok.com/@${username}/video/${id}`)}`;
   const { res, body } = await get(url, { json: true });
   if (!res.ok) return null;
@@ -136,7 +159,7 @@ async function oembed(username, id) {
   }
 }
 
-function toRow(username, tags, v, o) {
+export function toRow(username, tags, v, o) {
   const handle = String(o.author_unique_id || username);
   const title = String(o.title || v.desc || '').slice(0, 300);
   return {
@@ -147,7 +170,7 @@ function toRow(username, tags, v, o) {
     source_url: `https://www.tiktok.com/@${handle}/video/${v.id}`,
     title,
     creator: `@${handle}`,
-    thumbnail_url: typeof o.thumbnail_url === 'string' && o.thumbnail_url.startsWith('https://') ? o.thumbnail_url : null,
+    thumbnail_url: typeof o.thumbnail_url === 'string' && o.thumbnail_url.startsWith('https://') ? o.thumbnail_url : v.cover || null,
     tags: cleanTags([...tags, ...extractHashtags(title)]).slice(0, 8),
     // Views only when the page told us; otherwise a neutral prior so TikToks aren't buried
     score: v.views ? Math.min(5000, Math.round(v.views / 2000)) : 300,

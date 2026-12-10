@@ -1,0 +1,19 @@
+{
+  "version": "2.0",
+  "envId": "{{env.ENV_ID}}",
+  "region": "ap-singapore",
+  "functionRoot": "./cloudfunctions",
+  "functions": [
+    {
+      "name": "spectax-api",
+      "runtime": "Nodejs18.15",
+      "handler": "index.main",
+      "timeout": 30,
+      "memorySize": 256,
+      "installDependency": false,
+      "envVariables": {
+        "ALLOWED_ORIGINS": "https://custered33-del.github.io"
+      }
+    }
+  ]
+}

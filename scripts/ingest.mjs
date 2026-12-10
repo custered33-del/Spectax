@@ -96,6 +96,8 @@ function toRow(v, format, tags) {
     platform: 'youtube',
     format,
     video_id: v.video_id,
+    // lets the app open the creator's channel page straight away
+    channel_id: /^UC[\w-]{22}$/.test(v.channel_id || '') ? v.channel_id : undefined,
     title: v.title.slice(0, 300),
     creator: v.creator.slice(0, 100),
     tags: cleanTags([...tags, ...extractHashtags(`${v.title} ${v.description}`)]).slice(0, 8),
