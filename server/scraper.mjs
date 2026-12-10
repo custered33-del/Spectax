@@ -92,16 +92,50 @@ async function fillCreators(rows, limit = 24) {
   return rows.filter((r) => r.creator); // a video with no known creator can't be ranked or shown properly
 }
 
+// ── YouTube's own data API ("innertube", what youtube.com itself calls) ──
+// Lighter than the HTML pages, and YouTube blocks some HTML pages (channels)
+// for cloud servers such as Cloudflare while still answering these.
+const CLIENT = { version: '2.20261120.00.00', key: null }; // refreshed from any page we read
+
+async function innertube(endpoint, body, key = CLIENT.key) {
+  const { ok, status, text } = await fetchText(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false${key ? `&key=${key}` : ''}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '1',
+      'X-YouTube-Client-Version': CLIENT.version,
+      Origin: 'https://www.youtube.com',
+    },
+    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: CLIENT.version, hl: 'en', gl: 'GB' } }, ...body }),
+  });
+  if (!ok) throw new Error(`HTTP ${status}`);
+  return JSON.parse(text);
+}
+
+function learnClient(html) {
+  const cfg = innertubeConfig(html);
+  if (cfg.version) CLIENT.version = cfg.version;
+  if (cfg.key) CLIENT.key = cfg.key;
+}
+
 // ── YouTube search ────────────────────────────────────────
 async function youtubeSearch(q) {
-  const { text } = await fetchText(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en&gl=GB`);
-  const data = pageJson(text);
-  const cfg = innertubeConfig(text);
+  let data = null;
+  try {
+    const { ok, text } = await fetchText(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en&gl=GB`);
+    if (ok) {
+      data = pageJson(text);
+      learnClient(text);
+    }
+  } catch {
+    /* try the API */
+  }
+  if (!data) data = await innertube('search', { query: q });
   const token = continuationToken(data);
   return {
     videos: videosFromData(data),
     channels: channelsFromData(data),
-    next: token && cfg.key ? packToken({ t: token, k: cfg.key, v: cfg.version }) : null,
+    next: token ? packToken({ t: token, k: CLIENT.key || undefined, v: CLIENT.version }) : null,
   };
 }
 
@@ -112,7 +146,7 @@ const packToken = (o) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\/
 function unpackToken(s) {
   try {
     const o = JSON.parse(atob(s.replace(/-/g, '+').replace(/_/g, '/')));
-    if (typeof o.t === 'string' && /^[\w-]{20,60}$/.test(o.k || '') && /^[\d.]{3,20}$/.test(o.v || '')) return o;
+    if (typeof o.t === 'string' && (o.k === undefined || /^[\w-]{20,60}$/.test(o.k)) && /^[\d.]{3,20}$/.test(o.v || '')) return o;
   } catch {
     /* fall through */
   }
@@ -122,12 +156,8 @@ function unpackToken(s) {
 export async function more(token) {
   const o = unpackToken(token);
   if (!o) throw new Error('bad token');
-  const { text } = await fetchText(`https://www.youtube.com/youtubei/v1/search?key=${o.k}&prettyPrint=false`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: o.v, hl: 'en', gl: 'GB' } }, continuation: o.t }),
-  });
-  const data = JSON.parse(text);
+  if (o.v) CLIENT.version = o.v;
+  const data = await innertube('search', { continuation: o.t }, o.k || null);
   const next = continuationToken(data);
   const videos = await fillCreators(videosFromData(data).map((v) => ({ ...ytRow(v), handle: v.handle })));
   return { videos, channels: channelsFromData(data), next: next ? packToken({ ...o, t: next }) : null };
@@ -202,6 +232,33 @@ async function page(path, diag) {
   }
 }
 
+// Tabs of a channel, as the API names them
+const TAB_PARAMS = { videos: 'EgZ2aWRlb3PyBgQKAjoA', shorts: 'EgZzaG9ydHPyBgUKA5oBAA==' };
+
+/** One tab of a channel: the API first, the HTML page if that fails. */
+async function channelTab(id, tab, diag) {
+  try {
+    const data = await innertube('browse', { browseId: id, ...(TAB_PARAMS[tab] ? { params: TAB_PARAMS[tab] } : {}) });
+    diag?.push(`${tab}: api ok`);
+    return data;
+  } catch (err) {
+    diag?.push(`${tab}: api ${err?.message || 'error'}`);
+    return page(`/channel/${id}${tab === 'home' ? '' : `/${tab}`}`, diag);
+  }
+}
+
+/** '@handle' → 'UC…' */
+async function resolveHandle(handle) {
+  try {
+    const d = await innertube('navigation/resolve_url', { url: `https://www.youtube.com/${handle}` });
+    const id = d?.endpoint?.browseEndpoint?.browseId;
+    if (RX.channelId.test(id || '')) return id;
+  } catch {
+    /* try the page */
+  }
+  return channelMeta(await page(`/${handle}`))?.id || null;
+}
+
 /** Finds a YouTube channel by display name (for videos that don't carry a channel id). */
 async function channelByName(name) {
   const yt = await youtubeSearch(name);
@@ -213,8 +270,7 @@ export async function youtubeChannel(idOrHandle) {
   let id = idOrHandle;
   if (!RX.channelId.test(id)) {
     if (RX.handle.test(id)) {
-      const home = await page(`/${id}`);
-      id = channelMeta(home)?.id || null;
+      id = await resolveHandle(id);
     } else {
       id = await channelByName(id);
     }
@@ -222,9 +278,9 @@ export async function youtubeChannel(idOrHandle) {
   if (!id) return null;
   const diag = [];
   const [home, shortsTab, videosTab, rssShorts, rssLong] = await Promise.all([
-    page(`/channel/${id}`, diag),
-    page(`/channel/${id}/shorts`, diag),
-    page(`/channel/${id}/videos`, diag),
+    channelTab(id, 'home', diag),
+    channelTab(id, 'shorts', diag),
+    channelTab(id, 'videos', diag),
     rss(`playlist_id=${shortsPlaylist(id)}`, 'short'),
     rss(`playlist_id=${longPlaylist(id)}`, 'long'),
   ]);
@@ -243,7 +299,7 @@ export async function youtubeChannel(idOrHandle) {
     channel: meta || { platform: 'youtube', id, name, handle: null, avatar: null, subscribers: 0 },
     videos: [...rows.values()].filter((r) => r.creator),
     related: [...new Map(related.map((c) => [c.id, c])).values()].slice(0, 24),
-    diag: diag.join(" · "),
+    diag: diag.join(' · '),
   };
 }
 
@@ -258,7 +314,8 @@ export async function channel(platform, id) {
 /** What YouTube lists next to a video, plus the channels behind those videos. */
 export async function related(videoId) {
   if (!RX.videoId.test(videoId)) return { videos: [], channels: [] };
-  const data = await page(`/watch?v=${videoId}`);
+  let data = await page(`/watch?v=${videoId}`);
+  if (!videosFromData(data).length) data = await innertube('next', { videoId }).catch(() => null);
   const found = videosFromData(data).filter((v) => v.video_id !== videoId);
   const videos = await fillCreators(found.map((v) => ({ ...ytRow(v), handle: v.handle })), 12);
   const channels = new Map();
