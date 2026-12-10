@@ -1,7 +1,8 @@
 /**
  * Spectax catalog ingestion — pulls fresh real videos from public YouTube RSS
- * feeds (Shorts via each channel's UUSH playlist, long-form via UULF) plus a
- * Twitch channel list, and writes catalog.json for the app to load.
+ * feeds (Shorts via each channel's UUSH playlist, long-form via UULF), TikToks
+ * from TikTok's embed pages + oEmbed (scripts/tiktok.mjs), plus a Twitch
+ * channel list, and writes catalog.json for the app to load.
  *
  *   node scripts/ingest.mjs [out=public/catalog.json]
  *
@@ -10,12 +11,13 @@
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { YOUTUBE_CHANNELS, TWITCH_CHANNELS } from './sources.mjs';
+import { YOUTUBE_CHANNELS, TWITCH_CHANNELS, TIKTOK_CREATORS } from './sources.mjs';
+import { scrapeTikTok } from './tiktok.mjs';
 import { parseYouTubeFeed, shortsPlaylist, longPlaylist } from '../src/lib/youtubeFeed.js';
 import { extractHashtags, cleanTags } from '../src/lib/platforms.js';
 
 const OUT = process.argv[2] || 'public/catalog.json';
-const SHORTS_PER_CHANNEL = 15;
+const SHORTS_PER_CHANNEL = 12;
 const LONG_PER_CHANNEL = 6;
 const FEED = 'https://www.youtube.com/feeds/videos.xml';
 
@@ -56,7 +58,32 @@ function toRow(v, format, tags) {
   };
 }
 
-async function ingestChannel([name, id, tags]) {
+/** '@handle' → 'UC…' from the channel page (canonical link / externalId). */
+async function resolveHandle(handle) {
+  const res = await fetch(`https://www.youtube.com/${handle}`, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const html = await res.text();
+  const m =
+    html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]{22})"/) ||
+    html.match(/"externalId":"(UC[\w-]{22})"/) ||
+    html.match(/itemprop="identifier" content="(UC[\w-]{22})"/);
+  if (!m) throw new Error('no channel id on the page');
+  return m[1];
+}
+
+async function ingestChannel([name, idOrHandle, tags]) {
+  let id = idOrHandle;
+  if (idOrHandle.startsWith('@')) {
+    try {
+      id = await resolveHandle(idOrHandle);
+    } catch (err) {
+      console.log(`::warning title=${name}::couldn't look up ${idOrHandle} (${err.message})`);
+      return [];
+    }
+  }
   const rows = [];
   let shortsXml = null;
   let longXml = null;
@@ -83,7 +110,11 @@ async function ingestChannel([name, id, tags]) {
     }
   }
   const s = rows.filter((r) => r.format === 'short').length;
-  console.log(rows.length ? `::notice title=${name}::${s} shorts, ${rows.length - s} long` : `::warning title=${name}::no videos (check channel id ${id})`);
+  console.log(
+    rows.length
+      ? `::notice title=${name}::${name}: ${s} shorts, ${rows.length - s} long${id !== idOrHandle ? ` (${idOrHandle} = ${id})` : ''}`
+      : `::warning title=${name}::${name}: no videos (check channel ${idOrHandle})`,
+  );
   return rows;
 }
 
@@ -102,6 +133,27 @@ async function pool(items, size, fn) {
 }
 
 const youtube = await pool(YOUTUBE_CHANNELS, 6, ingestChannel);
+
+let tiktok = [];
+try {
+  tiktok = await scrapeTikTok(TIKTOK_CREATORS);
+} catch (err) {
+  console.log(`::warning title=TikTok::scrape failed (${err.message})`);
+}
+// TikTok is the flakiest source: if this run came up short, keep the TikToks
+// from the catalog that's live right now rather than dropping them.
+if (tiktok.length < 40 && process.env.PREVIOUS_CATALOG_URL) {
+  try {
+    const prev = await (await fetch(process.env.PREVIOUS_CATALOG_URL, { signal: AbortSignal.timeout(15000) })).json();
+    const have = new Set(tiktok.map((v) => v.video_id));
+    const kept = (prev?.videos || []).filter((v) => v.platform === 'tiktok' && /^\d{18,20}$/.test(v.video_id) && !have.has(v.video_id));
+    tiktok.push(...kept);
+    if (kept.length) console.log(`::notice title=TikTok::kept ${kept.length} TikToks from the live catalog`);
+  } catch (err) {
+    console.log(`::warning title=TikTok::couldn't read the live catalog (${err.message})`);
+  }
+}
+console.log(`::notice title=TikTok::${tiktok.length} TikToks in this build`);
 const twitch = TWITCH_CHANNELS.map(([login, title, tags]) => ({
   platform: 'twitch',
   format: 'long',
@@ -118,7 +170,7 @@ const twitch = TWITCH_CHANNELS.map(([login, title, tags]) => ({
 }));
 
 const seen = new Set();
-const videos = [...youtube, ...twitch].filter((v) => {
+const videos = [...youtube, ...tiktok, ...twitch].filter((v) => {
   const k = `${v.platform}:${v.video_id}`;
   if (seen.has(k)) return false;
   seen.add(k);
@@ -132,4 +184,6 @@ if (youtube.length < 30) {
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, JSON.stringify({ generated_at: new Date().toISOString(), count: videos.length, videos }));
 const shorts = videos.filter((v) => v.format === 'short').length;
-console.log(`::notice title=Catalog::${videos.length} videos (${shorts} shorts, ${videos.length - shorts} long) → ${OUT}`);
+console.log(
+  `::notice title=Catalog::${videos.length} videos (${shorts} shorts incl. ${tiktok.length} TikToks, ${videos.length - shorts} long) → ${OUT}`,
+);

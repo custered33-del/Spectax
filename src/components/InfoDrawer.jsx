@@ -17,7 +17,7 @@ const REASONS = {
 /** Tap-title drawer: source platform, creator, tags, Secore, and why it's in your feed. */
 export default function InfoDrawer() {
   const { sheet, closeSheet } = useUI();
-  const { friendRepostMap, affinity } = useSpectax();
+  const { friendRepostMap, affinity, hideCreator } = useSpectax();
   const open = sheet.type === 'info';
   const video = sheet.video;
 
@@ -78,6 +78,19 @@ export default function InfoDrawer() {
           >
             Open on {platformLabel(video.platform, video.format)} <ExternalIcon size={16} />
           </a>
+
+          {video.creator && (
+            <button
+              type="button"
+              onClick={() => {
+                hideCreator(video.creator);
+                closeSheet();
+              }}
+              className="h-11 w-full rounded-full text-sm font-medium text-white/60 hairline"
+            >
+              Not interested in {video.creator}
+            </button>
+          )}
         </div>
       )}
     </BottomSheet>

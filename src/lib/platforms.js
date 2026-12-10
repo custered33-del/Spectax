@@ -188,11 +188,17 @@ export function extractHashtags(text = '') {
 }
 
 /** Normalises a tag list: lowercase, trimmed, no '#', unique, max 10. */
+// Hashtags that say nothing about what a video is (they'd only blur the algorithm's sense of your taste)
+const NOISE_TAGS = new Set([
+  'fyp', 'foryou', 'foryoupage', 'fy', 'fypシ', 'fypage', 'xyzbca', 'parati', 'trending', 'explore', 'explorepage',
+  'shorts', 'short', 'youtubeshorts', 'ytshorts', 'shortsvideo', 'tiktok', 'capcut', 'viralvideo', 'reels',
+]);
+
 export function cleanTags(list = []) {
   const out = [];
   for (const raw of list) {
     const t = String(raw).trim().replace(/^#/, '').toLowerCase().replace(/\s+/g, '-');
-    if (t && t.length <= 32 && !out.includes(t)) out.push(t);
+    if (t && t.length <= 32 && !NOISE_TAGS.has(t) && !out.includes(t)) out.push(t);
     if (out.length >= 10) break;
   }
   return out;

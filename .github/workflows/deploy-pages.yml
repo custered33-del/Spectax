@@ -1,6 +1,6 @@
 # Builds Spectax and publishes it to GitHub Pages → https://<user>.github.io/<repo>/
-# Every 3 hours it also re-scrapes the channel list (scripts/sources.mjs) so the
-# feeds stay full of fresh, real YouTube Shorts and long-form videos.
+# Every 3 hours it also re-scrapes the sources (scripts/sources.mjs) so the feeds
+# stay full of fresh, real YouTube Shorts, TikToks and long-form videos.
 # One-time: repo Settings → Pages → Source: "GitHub Actions".
 name: Deploy to GitHub Pages
 
@@ -31,19 +31,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Scrape the live catalog (YouTube Shorts + long-form + Twitch)
+      # Scheduled runs don't always carry github.event.repository, so derive names from GITHUB_REPOSITORY
+      - name: Site address
+        run: |
+          echo "REPO_NAME=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_ENV"
+          echo "LIVE_CATALOG=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/catalog.json" >> "$GITHUB_ENV"
+      - name: Scrape the live catalog (YouTube Shorts + TikTok + long-form + Twitch)
         id: ingest
         continue-on-error: true
         run: node scripts/ingest.mjs public/catalog.json
+        env:
+          PREVIOUS_CATALOG_URL: ${{ env.LIVE_CATALOG }}
       - name: Keep the previous catalog if scraping failed
         if: steps.ingest.outcome != 'success'
         run: |
-          curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/catalog.json" \
-            -o public/catalog.json || echo "::warning::no previous catalog; shipping the starter set only"
+          curl -fsSL "$LIVE_CATALOG" -o public/catalog.json || echo "::warning::no previous catalog; shipping the starter set only"
       - name: Build
         run: npm run build
         env:
-          BASE_PATH: /${{ github.event.repository.name }}/
+          BASE_PATH: /${{ env.REPO_NAME }}/
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
       - name: SPA fallback for deep links (/explore, /watch/…)

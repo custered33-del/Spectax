@@ -10,6 +10,7 @@ import BottomSheet from '../components/BottomSheet.jsx';
 import { PersonRow } from './FriendsFeed.jsx';
 import { BackIcon, MoreIcon, SaveIcon, IssIcon, SearchIcon, GoogleIcon } from '../components/icons.jsx';
 import { resetLocalDb } from '../lib/api/localApi.js';
+import { creatorKey } from '../lib/platforms.js';
 
 /**
  * Profile — Saved (×) · Reposted (=) · Secores · Friends.
@@ -328,7 +329,7 @@ function GuestUpgrade() {
 
 function SettingsSheet({ open, onClose }) {
   const auth = useAuth();
-  const { api, uid } = useSpectax();
+  const { api, uid, hiddenCreators, hideCreator, videos } = useSpectax();
   const { toast } = useUI();
   const [form, setForm] = useState({ username: '', display_name: '', bio: '' });
   const [password, setPassword] = useState('');
@@ -416,6 +417,10 @@ function SettingsSheet({ open, onClose }) {
           </p>
         </div>
 
+        {hiddenCreators.size > 0 && (
+          <HiddenCreators keys={hiddenCreators} videos={videos} onShow={(name) => hideCreator(name, false)} />
+        )}
+
         <div className="space-y-2">
           {auth.mode === 'local' && (
             <button
@@ -448,5 +453,33 @@ function SettingsSheet({ open, onClose }) {
         </div>
       </div>
     </BottomSheet>
+  );
+}
+
+/** Creators you marked "Not interested", with a way back. */
+function HiddenCreators({ keys, videos, onShow }) {
+  // Show each creator's real name (the stored key is lowercased)
+  const names = useMemo(() => {
+    const byKey = new Map();
+    for (const v of videos) {
+      const k = creatorKey(v.creator);
+      if (keys.has(k) && !byKey.has(k)) byKey.set(k, v.creator);
+    }
+    return [...keys].map((k) => byKey.get(k) || k);
+  }, [keys, videos]);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-dim">Not interested</p>
+      <ul className="divide-y divide-line rounded-2xl bg-surface-2 hairline">
+        {names.map((name) => (
+          <li key={name} className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <span className="truncate text-sm">{name}</span>
+            <button type="button" onClick={() => onShow(name)} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold hairline">
+              Show again
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

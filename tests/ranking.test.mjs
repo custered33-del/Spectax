@@ -63,3 +63,41 @@ test('empty friend / fresh pools hand their slots to personalised content', () =
   const feed = rankForYou({ videos: videos.slice(0, 10), affinity: { tags: {}, creators: {} }, limit: 10, seed: 1 });
   assert.equal(feed.length, 10);
 });
+
+test('one prolific creator cannot take over the feed', () => {
+  // 30 hugely popular, brand-new Shorts from one channel vs 30 ordinary ones from 30 creators
+  const loud = Array.from({ length: 30 }, (_, i) => mk('loud' + i, ['entertainment'], 'LoudGuy', { score: 5000 }));
+  const rest = Array.from({ length: 30 }, (_, i) => mk('other' + i, ['entertainment']));
+  const feed = rankForYou({ videos: [...loud, ...rest], affinity: { tags: {}, creators: {} }, limit: 30, seed: 3 });
+  assert.equal(feed.length, 30);
+  const who = feed.map((f) => f.video.creator);
+  for (let i = 0; i < who.length; i++) {
+    const window = who.slice(Math.max(0, i - 5), i + 1);
+    assert.ok(window.filter((c) => c === 'LoudGuy').length <= 1, `LoudGuy twice within 6 slides at ${i}`);
+  }
+  assert.ok(who.filter((c) => c === 'LoudGuy').length <= 5);
+});
+
+test('variety carries across batches and relaxes when one creator is all there is', () => {
+  const solo = Array.from({ length: 8 }, (_, i) => mk('solo' + i, ['x'], 'Solo'));
+  const feed = rankForYou({ videos: solo, affinity: { tags: {}, creators: {} }, limit: 8, seed: 1 });
+  assert.equal(feed.length, 8);
+
+  const mixed = [...solo, ...Array.from({ length: 10 }, (_, i) => mk('m' + i, ['x']))];
+  const next = rankForYou({ videos: mixed, affinity: { tags: {}, creators: {} }, limit: 4, seed: 1, recent: [solo[0]] });
+  assert.ok(next.slice(0, 4).every((f) => f.video.creator !== 'Solo'));
+});
+
+test('a long run of one platform makes room for the other', () => {
+  const yt = Array.from({ length: 40 }, (_, i) => mk('yt' + i, ['x'], 'y' + i, { platform: 'youtube', score: 4000 }));
+  const tt = Array.from({ length: 10 }, (_, i) => mk('tt' + i, ['x'], 't' + i, { platform: 'tiktok', score: 5 }));
+  const feed = rankForYou({ videos: [...yt, ...tt], affinity: { tags: {}, creators: {} }, limit: 30, seed: 9 });
+  let run = 0;
+  let prev = null;
+  for (const f of feed) {
+    run = f.video.platform === prev ? run + 1 : 1;
+    prev = f.video.platform;
+    assert.ok(run <= 3, 'more than 3 in a row from one platform');
+  }
+  assert.ok(feed.filter((f) => f.video.platform === 'tiktok').length >= 7);
+});

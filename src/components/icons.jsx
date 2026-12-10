@@ -58,13 +58,6 @@ export const GridIcon = ({ size = 24, strokeWidth = 1.8 }) => (
   </svg>
 );
 
-export const LinkIcon = ({ size = 24, strokeWidth = 1.8 }) => (
-  <svg {...base(size, strokeWidth)}>
-    <path d="M10 14a4.5 4.5 0 0 0 6.36 0l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.4 6.24" />
-    <path d="M14 10a4.5 4.5 0 0 0-6.36 0l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.42-1.42" />
-  </svg>
-);
-
 export const UserIcon = ({ size = 24, strokeWidth = 1.8 }) => (
   <svg {...base(size, strokeWidth)}>
     <circle cx="12" cy="8.5" r="3.75" />

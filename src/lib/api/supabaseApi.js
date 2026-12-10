@@ -29,8 +29,10 @@ export const supabaseApi = {
     if (!generated_at || !videos.length) return 0;
     const seen = ok(await supabase.rpc('catalog_version'));
     if (seen && new Date(seen) >= new Date(generated_at)) return 0;
-    const rows = videos.map(({ platform, format, video_id, title, creator, tags, views, created_at }) => ({
+    // URLs are rebuilt server-side; only TikTok's cover is passed (it's a signed link that can't be rebuilt)
+    const rows = videos.map(({ platform, format, video_id, title, creator, tags, views, created_at, thumbnail_url }) => ({
       platform, format, video_id, title, creator, tags, views, created_at,
+      ...(platform === 'tiktok' ? { thumbnail_url } : {}),
     }));
     return ok(await supabase.rpc('sync_catalog', { generated_at, rows }));
   },
@@ -120,34 +122,6 @@ export const supabaseApi = {
       : { follower_id: uid, creator_key: target.creatorKey };
     if (on) okOrDuplicate(await supabase.from('secores').insert(row));
     else ok(await supabase.from('secores').delete().match(row));
-  },
-
-  async addVideo(uid, meta) {
-    const existing = ok(
-      await supabase.from('videos').select('*').eq('platform', meta.platform).eq('video_id', meta.video_id).maybeSingle(),
-    );
-    if (existing) return { video: existing, existed: true };
-    const row = {
-      platform: meta.platform,
-      format: meta.format,
-      video_id: meta.video_id,
-      embed_url: meta.embed_url,
-      source_url: meta.source_url ?? null,
-      title: meta.title ?? '',
-      creator: meta.creator ?? '',
-      thumbnail_url: meta.thumbnail_url ?? null,
-      tags: meta.tags ?? [],
-      added_by: uid,
-    };
-    const { data, error } = await supabase.from('videos').insert(row).select('*').single();
-    if (error?.code === '23505') {
-      const again = ok(
-        await supabase.from('videos').select('*').eq('platform', meta.platform).eq('video_id', meta.video_id).single(),
-      );
-      return { video: again, existed: true };
-    }
-    if (error) throw error;
-    return { video: data, existed: false };
   },
 
   async listComments(videoId) {
@@ -260,19 +234,5 @@ export const supabaseApi = {
         .or(`username.ilike.%${term}%,display_name.ilike.%${term}%`)
         .limit(20),
     );
-  },
-
-  async resolveMetadata(url) {
-    const { data, error } = await supabase.functions.invoke('video-metadata', { body: { url } });
-    if (error) {
-      // FunctionsHttpError carries the JSON body in error.context
-      let msg = error.message;
-      try {
-        msg = (await error.context?.json?.())?.error || msg;
-      } catch { /* ignore */ }
-      throw new Error(msg);
-    }
-    if (data?.error) throw new Error(data.error);
-    return data;
   },
 };

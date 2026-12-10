@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 
-/** Global UI: sound, toasts, and the app-wide sheets (Info, Comments, Add Link). */
+/** Global UI: sound, toasts, and the app-wide sheets (Info, Comments). */
 const UIContext = createContext(null);
 const MUTE_KEY = 'spectax:muted';
 
@@ -45,7 +45,6 @@ export function UIProvider({ children }) {
       sheet,
       openInfo: (video, extra = {}) => setSheet({ type: 'info', video, ...extra }),
       openComments: (video) => setSheet({ type: 'comments', video }),
-      openAddLink: (initialUrl = '') => setSheet({ type: 'addLink', initialUrl }),
       closeSheet: () => setSheet({ type: null }),
     }),
     [muted, setMuted, toasts, toast, sheet],

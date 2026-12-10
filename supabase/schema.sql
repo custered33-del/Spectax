@@ -374,14 +374,16 @@ begin
                              thumbnail_url, tags, score, views, created_at)
   select distinct on (r.platform, r.video_id)
          r.platform,
-         case when r.platform = 'twitch' then 'long' else r.format end,
+         case r.platform when 'twitch' then 'long' when 'tiktok' then 'short' else r.format end,
          r.video_id,
          case r.platform
            when 'youtube' then 'https://www.youtube.com/embed/' || r.video_id
+           when 'tiktok'  then 'https://www.tiktok.com/player/v1/' || r.video_id
            else 'https://player.twitch.tv/?channel=' || substr(r.video_id, 9)
          end,
          case
            when r.platform = 'twitch' then 'https://www.twitch.tv/' || substr(r.video_id, 9)
+           when r.platform = 'tiktok' then 'https://www.tiktok.com/' || r.creator || '/video/' || r.video_id
            when r.format = 'short'    then 'https://www.youtube.com/shorts/' || r.video_id
            else                            'https://www.youtube.com/watch?v=' || r.video_id
          end,
@@ -389,21 +391,32 @@ begin
          left(coalesce(r.creator, ''), 100),
          case r.platform
            when 'youtube' then 'https://i.ytimg.com/vi/' || r.video_id || '/hqdefault.jpg'
+           -- TikTok covers are signed CDN links that can't be rebuilt: accept only TikTok's own image hosts
+           when 'tiktok' then case
+             when char_length(r.thumbnail_url) <= 1000
+              and r.thumbnail_url ~ '^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.(tiktokcdn(-[a-z]+)?\.com|ibyteimg\.com|byteimg\.com)/[^\s"''<>\\]*$'
+             then r.thumbnail_url end
            else 'https://static-cdn.jtvnw.net/previews-ttv/live_user_' || substr(r.video_id, 9) || '-640x360.jpg'
          end,
          coalesce((select array_agg(left(lower(t), 30)) from unnest(r.tags[1:10]) as t), '{}'),
-         least(5000, greatest(0, coalesce(r.views, 0)) / 2000.0),
+         -- views → score; a TikTok without a view count gets the same neutral prior the app uses
+         case when r.platform = 'tiktok' and coalesce(r.views, 0) = 0 then 300
+              else least(5000, greatest(0, coalesce(r.views, 0)) / 2000.0) end,
          greatest(0, coalesce(r.views, 0)),
          least(coalesce(r.created_at, now()), now())
-  from jsonb_to_recordset(rows) as r(platform text, format text, video_id text, title text,
-                                     creator text, tags text[], views bigint, created_at timestamptz)
+  from jsonb_to_recordset(rows) as r(platform text, format text, video_id text, title text, creator text,
+                                     thumbnail_url text, tags text[], views bigint, created_at timestamptz)
   where r.format in ('short', 'long')
     and ((r.platform = 'youtube' and r.video_id ~ '^[A-Za-z0-9_-]{11}$')
-      or (r.platform = 'twitch'  and r.video_id ~ '^channel:[a-z0-9_]{2,25}$'))
-  order by r.platform, r.video_id
+      or (r.platform = 'twitch'  and r.video_id ~ '^channel:[a-z0-9_]{2,25}$')
+      or (r.platform = 'tiktok'  and r.video_id ~ '^[0-9]{18,20}$' and r.creator ~ '^@[A-Za-z0-9._]{2,24}$'))
+  order by r.platform, r.video_id, r.views desc nulls last  -- duplicates: keep the best-informed row
   on conflict (platform, video_id) do update
     set views = greatest(public.videos.views, excluded.views),
-        title = case when public.videos.added_by is null then excluded.title else public.videos.title end;
+        title = case when public.videos.added_by is null then excluded.title else public.videos.title end,
+        -- TikTok cover links expire, so take the fresh one
+        thumbnail_url = case when public.videos.platform = 'tiktok' and excluded.thumbnail_url is not null
+                             then excluded.thumbnail_url else public.videos.thumbnail_url end;
 
   get diagnostics n = row_count;
 
@@ -433,12 +446,9 @@ create policy "profiles are public"       on public.profiles for select to anon,
 create policy "update own profile"        on public.profiles for update to authenticated
   using (id = (select auth.uid())) with check (id = (select auth.uid()));
 
--- videos: public catalogue; any signed-in user (incl. Guests) can add; only the adder can delete
+-- videos: public catalogue, read-only for clients. Videos arrive only through
+-- sync_catalog() (the scraped catalog), never straight from the app.
 create policy "videos are public"         on public.videos for select to anon, authenticated using (true);
-create policy "signed-in users add videos" on public.videos for insert to authenticated
-  with check (added_by = (select auth.uid()));
-create policy "delete own videos"         on public.videos for delete to authenticated
-  using (added_by = (select auth.uid()));
 
 -- interactions: strictly private
 create policy "read own interactions"     on public.interactions for select to authenticated

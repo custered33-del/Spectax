@@ -2,7 +2,7 @@
 //  Spectax Edge Function: video-metadata
 //  Keeps YouTube Data API v3 + Twitch Helix credentials server-side.
 //
-//  POST { url }                     → resolved metadata for the Add-Link modal
+//  POST { url }                     → resolved metadata for one video URL
 //  POST { action: "trending" }      → pulls YouTube "mostPopular" + Twitch top
 //                                     streams into public.videos
 //                                     (needs header  x-cron-secret: $CRON_SECRET)

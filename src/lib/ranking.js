@@ -10,6 +10,10 @@
  *    Friend Iss  → slight boost + "Reposted (Iss) by @friend" tag
  *
  *  Mix: 70 % personalised / Secored · 15 % Friend-Iss · 15 % fresh discovery.
+ *
+ *  Variety: one prolific channel can't take over. Each extra video from the
+ *  same creator scores a bit lower, the same creator never comes back within
+ *  a few slides, and a long run of one platform makes room for the other.
  */
 import { creatorKey } from './platforms.js';
 
@@ -22,6 +26,12 @@ const FRIEND_BOOST = 0.25;      // "slightly boost" videos Friends reposted (=)
 const SEEN_PENALTY = 0.35;      // watched before → still eligible, but sinks
 const ENGAGED_PENALTY = 0.55;   // already Plus/Saved/Iss'd → you've got it
 const FRESH_MAX_MATCH = 0.2;    // fresh pool = little overlap with your taste
+const CREATOR_DECAY = 0.72;     // each further video by one creator is worth this much of the last
+const SECORED_DECAY = 0.9;      // …but a creator you Secore fades slower
+export const CREATOR_GAP = 6;   // no creator twice within this many slides (Secored: 2)
+const SECORED_GAP = 2;
+export const PLATFORM_RUN = 3;  // at most this many in a row from one platform when another is on hand
+const LOOKAHEAD = 60;           // how far down a pool we look for a better-fitting pick
 
 /** Deterministic PRNG so a session's feed is stable but different per session. */
 export function mulberry32(seed) {
@@ -131,6 +141,7 @@ export function scoreVideos(videos, ctx) {
  * @param {Set}      p.exclude           video ids to keep out of this batch
  * @param {number}   p.limit             queue length
  * @param {number}   p.seed              PRNG seed
+ * @param {Array}    p.recent            videos shown just before this batch (oldest first), so variety carries across batches
  * @returns {Array<{video, reason: 'personal'|'secore'|'friend'|'fresh', repostedBy: Array}>}
  */
 export function rankForYou({
@@ -144,6 +155,7 @@ export function rankForYou({
   limit = 30,
   seed = Date.now(),
   mix = MIX,
+  recent = [],
 }) {
   const rand = mulberry32(seed);
 
@@ -159,7 +171,7 @@ export function rankForYou({
   const scored = scoreVideos(candidates, { affinity, secoredCreators, friendRepostMap, seen, engaged, rand });
 
   // ── Three pools ───────────────────────────────────────────
-  const personal = [...scored].sort((a, b) => b.personal - a.personal);
+  const personal = spreadCreators([...scored].sort((a, b) => b.personal - a.personal));
 
   const friends = scored
     .filter((s) => s.reposters.length && !engaged.has(s.video.id))
@@ -183,20 +195,46 @@ export function rankForYou({
   const used = new Set();
   const out = [];
   const target = Math.min(limit, candidates.length);
+  const history = recent.map((v) => ({ creator: creatorKey(v.creator), platform: v.platform }));
 
-  const nextFrom = (b) => {
+  const fits = (s, { platform }) => {
+    const ck = creatorKey(s.video.creator);
+    const gap = s.secored ? SECORED_GAP : CREATOR_GAP;
+    if (ck && history.slice(-gap).some((h) => h.creator === ck)) return false;
+    if (platform) {
+      const run = history.slice(-PLATFORM_RUN);
+      if (run.length === PLATFORM_RUN && run.every((h) => h.platform === s.video.platform)) return false;
+    }
+    return true;
+  };
+
+  // Best pick in a bucket: the highest-ranked item that keeps the feed varied;
+  // if nothing near the top fits, relax the platform rule, then take the top item.
+  const pick = (b) => {
     while (b.i < b.items.length && used.has(b.items[b.i].video.id)) b.i++;
-    return b.i < b.items.length ? b.items[b.i] : null;
+    if (b.i >= b.items.length) return null;
+    const window = [];
+    for (let j = b.i; j < b.items.length && window.length < LOOKAHEAD; j++) {
+      if (!used.has(b.items[j].video.id)) window.push(b.items[j]);
+    }
+    const lastPlatform = history.length ? history[history.length - 1].platform : null;
+    const otherPlatformNearby = window.some((s) => s.video.platform !== lastPlatform);
+    return (
+      (otherPlatformNearby && window.find((s) => fits(s, { platform: true }))) ||
+      window.find((s) => fits(s, { platform: false })) ||
+      window[0]
+    );
   };
 
   while (out.length < target) {
     for (const b of buckets) b.credit += b.share;
-    const ready = buckets.filter((b) => nextFrom(b)).sort((a, b) => b.credit - a.credit);
+    const ready = buckets.filter((b) => pick(b)).sort((a, b) => b.credit - a.credit);
     if (!ready.length) break;
     const b = ready[0];
-    const s = nextFrom(b);
+    const s = pick(b);
     b.credit -= 1;
     used.add(s.video.id);
+    history.push({ creator: creatorKey(s.video.creator), platform: s.video.platform });
     out.push({
       video: s.video,
       reason: b.name === 'personal' ? (s.secored ? 'secore' : 'personal') : b.name,
@@ -204,6 +242,24 @@ export function rankForYou({
     });
   }
   return out;
+}
+
+/**
+ * Diminishing returns per creator: the 2nd video by someone keeps 72 % of its
+ * score, the 3rd 52 %, and so on, so a channel that posts 15 Shorts a week
+ * doesn't fill the top of the feed. Expects the list sorted best-first.
+ */
+function spreadCreators(sorted) {
+  const count = new Map();
+  return sorted
+    .map((s) => {
+      const ck = creatorKey(s.video.creator) || s.video.id;
+      const n = count.get(ck) || 0;
+      count.set(ck, n + 1);
+      return { s, v: s.personal * Math.pow(s.secored ? SECORED_DECAY : CREATOR_DECAY, n) };
+    })
+    .sort((a, b) => b.v - a.v)
+    .map((x) => x.s);
 }
 
 /** Explore "Trending": global score with a recency half-life + light personal tilt. */

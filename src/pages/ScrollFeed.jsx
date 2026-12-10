@@ -8,7 +8,7 @@ import TopSwitcher from '../components/TopSwitcher.jsx';
 import RepostedTag from '../components/RepostedTag.jsx';
 import Avatar from '../components/Avatar.jsx';
 import { ActionStack } from '../components/ActionButtons.jsx';
-import { SoundOffIcon, SoundOnIcon, PlusIcon, LinkIcon, Logo, PlayIcon, ExternalIcon } from '../components/icons.jsx';
+import { SoundOffIcon, SoundOnIcon, PlusIcon, Logo, PlayIcon, ExternalIcon } from '../components/icons.jsx';
 import { useWatchTimer } from '../hooks/useWatchTimer.js';
 import { creatorKey, platformLabel, sourceUrl } from '../lib/platforms.js';
 import { compact } from '../lib/format.js';
@@ -30,7 +30,7 @@ const SETTLE_MS = 110;
  */
 export default function ScrollFeed({ visible = true }) {
   const { ready, buildFeed, tasteVersion, videos, toggle, mine } = useSpectax();
-  const { muted, setMuted, toggleMuted, openAddLink } = useUI();
+  const { muted, setMuted, toggleMuted } = useUI();
   const [everVisible, setEverVisible] = useState(visible);
   const [queue, setQueue] = useState([]);
   const [active, setActive] = useState(0);
@@ -52,10 +52,10 @@ export default function ScrollFeed({ visible = true }) {
   }, [visible]);
 
   const makeBatch = useCallback(
-    (exclude) => {
+    (exclude, recent = []) => {
       batchNo.current += 1;
       const n = batchNo.current;
-      return buildFeed({ format: 'short', limit: BATCH, exclude, seedOffset: n }).map((item) => ({
+      return buildFeed({ format: 'short', limit: BATCH, exclude, seedOffset: n, recent }).map((item) => ({
         ...item,
         key: `${item.video.id}:${n}`,
       }));
@@ -72,13 +72,17 @@ export default function ScrollFeed({ visible = true }) {
     if (ready && everVisible && queue.length === 0 && shortCount > 0) setQueue(makeBatchRef.current(new Set()));
   }, [ready, everVisible, queue.length, shortCount]);
 
-  // Infinite feed: append the next ranked batch near the end (recycling, never back-to-back repeats)
+  // Infinite feed: append the next ranked batch near the end. Nothing repeats until
+  // you've been through everything; then it recycles (never back-to-back).
   useEffect(() => {
     if (!queue.length || active < queue.length - 3) return;
     setQueue((q) => {
-      const recent = new Set(q.slice(-Math.min(3, shortCount - 1)).map((i) => i.video.id));
-      let more = makeBatchRef.current(recent);
-      if (!more.length) more = makeBatchRef.current(new Set());
+      const recent = q.slice(-8).map((i) => i.video);
+      let more = makeBatchRef.current(new Set(q.map((i) => i.video.id)), recent);
+      if (more.length < 5) {
+        const lastFew = new Set(q.slice(-Math.min(6, shortCount - 1)).map((i) => i.video.id));
+        more = [...more, ...makeBatchRef.current(lastFew, recent)];
+      }
       return more.length ? [...q, ...more] : q;
     });
   }, [active, queue.length, shortCount]);
@@ -92,7 +96,9 @@ export default function ScrollFeed({ visible = true }) {
       setQueue((q) => {
         if (!q.length) return q;
         const keep = q.slice(0, Math.max(activeRef.current, settledRef.current) + 2);
-        return [...keep, ...makeBatchRef.current(new Set(keep.map((i) => i.video.id)))];
+        // Everything you've already passed stays out; the unseen rest is re-ranked
+        const recent = keep.slice(-8).map((i) => i.video);
+        return [...keep, ...makeBatchRef.current(new Set(keep.map((i) => i.video.id)), recent)];
       });
     }, 500);
     return () => clearTimeout(t);
@@ -176,14 +182,14 @@ export default function ScrollFeed({ visible = true }) {
       <div className={`absolute inset-0 grid place-items-center px-10 text-center ${visible ? '' : 'invisible'}`}>
         <TopSwitcher />
         <div className="space-y-4">
-          <p className="text-lg font-semibold">Your Scroll is empty</p>
-          <p className="text-sm text-dim">Add a TikTok or YouTube Shorts link to start your feed.</p>
+          <p className="text-lg font-semibold">No new Shorts right now</p>
+          <p className="text-sm text-dim">You’ve seen everything in this batch. Fresh videos are pulled in every few hours.</p>
           <button
             type="button"
-            onClick={() => openAddLink()}
+            onClick={() => window.location.reload()}
             className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black"
           >
-            <LinkIcon size={18} /> Add a link
+            Refresh
           </button>
         </div>
       </div>

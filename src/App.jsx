@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { UIProvider, useUI } from './context/UIContext.jsx';
 import { SpectaxProvider } from './context/SpectaxContext.jsx';
@@ -12,7 +12,6 @@ import AuthPage from './pages/AuthPage.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import InfoDrawer from './components/InfoDrawer.jsx';
 import CommentsSheet from './components/CommentsSheet.jsx';
-import AddLinkModal from './components/AddLinkModal.jsx';
 import Toasts from './components/Toasts.jsx';
 import { Logo } from './components/icons.jsx';
 
@@ -39,21 +38,8 @@ function Frame({ children }) {
 
 function Shell() {
   const { status, notice, dismissNotice } = useAuth();
-  const { openAddLink, toast } = useUI();
+  const { toast } = useUI();
   const location = useLocation();
-  const navigate = useNavigate();
-
-  // PWA shortcut (?add=1) and Android share target (?url= / ?text=) → Add-Link modal
-  useEffect(() => {
-    if (status !== 'ready') return;
-    const p = new URLSearchParams(location.search);
-    const shared = p.get('url') || (p.get('text') || '').match(/https?:\/\/\S+/)?.[0] || '';
-    if (p.has('add') || shared) {
-      openAddLink(shared);
-      navigate(location.pathname, { replace: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
 
   useEffect(() => {
     if (notice) {
@@ -86,7 +72,7 @@ function Shell() {
     <Frame>
       {/* Scroll stays mounted on every tab (hidden + paused) so its player, sound permission and place survive */}
       <ScrollFeed visible={location.pathname === '/'} />
-      <main className={location.pathname === "/" ? "hidden" : "h-full"}>
+      <main className={location.pathname === '/' ? 'hidden' : 'h-full'}>
         <Routes>
           <Route path="/" element={null} />
           <Route path="/explore" element={<ExploreGrid />} />
@@ -100,7 +86,6 @@ function Shell() {
       {!inPlayer && <BottomNav />}
       <InfoDrawer />
       <CommentsSheet />
-      <AddLinkModal />
       <Toasts />
     </Frame>
   );

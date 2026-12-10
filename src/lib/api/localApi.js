@@ -251,33 +251,6 @@ export const localApi = {
     save();
   },
 
-  async addVideo(userId, meta) {
-    await ensureCatalog();
-    const id = videoKey(meta);
-    const existing = findVideo(id);
-    if (existing) return { video: clone(existing), existed: true };
-    const video = {
-      id,
-      platform: meta.platform,
-      format: meta.format,
-      video_id: meta.video_id,
-      embed_url: meta.embed_url,
-      source_url: meta.source_url ?? null,
-      title: meta.title ?? '',
-      creator: meta.creator ?? '',
-      thumbnail_url: meta.thumbnail_url ?? null,
-      tags: meta.tags ?? [],
-      score: 0,
-      views: 0,
-      comment_count: 0,
-      added_by: userId,
-      created_at: iso(),
-    };
-    getDb().videos.push(video);
-    save();
-    return { video: clone(video), existed: false };
-  },
-
   async listComments(videoId) {
     return clone(
       getDb()
@@ -359,6 +332,4 @@ export const localApi = {
       getDb().profiles.filter((p) => p.username.includes(t) || (p.display_name || '').toLowerCase().includes(t)),
     );
   },
-
-  resolveMetadata: null, // no Edge Function on-device → lib/metadata.js uses public oEmbed fallbacks
 };

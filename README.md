@@ -3,12 +3,13 @@
 **TikTok, YouTube (Shorts and long-form) and Twitch in one ad-free For You feed.**
 It's a mobile-first PWA built with React (Vite), Tailwind CSS v4 and Supabase (free tier).
 
-- **Scroll view:** full-screen snap feed of **real YouTube Shorts** (hundreds, refreshed every 3 hours) plus any TikToks you add. Plays with sound; tap to pause, double-tap to Plus. Tap the caption to open a drawer with the platform, creator, tags, a **Secore** button and *why you're seeing this*.
+- **Scroll view:** full-screen snap feed of **real YouTube Shorts and TikToks** (over a thousand, refreshed every 3 hours). Plays with sound; tap to pause, double-tap to Plus. Tap the caption to open a drawer with the platform, creator, tags, a **Secore** button and *why you're seeing this*.
 - **Grid view:** a *Shorts for you* shelf, long-form YouTube, Twitch channels, VODs and clips, and Trending. Tapping a card opens a distraction-free player with the same actions.
 - **Spectax actions:** `+` **Plus** (like) · `×` **Save** (private) · `=` **Iss** (repost to your profile and Friends) · 💬 **Comments** (live) · **Secore** (follow a creator or a person).
 - **Friends:** when two people Secore each other they become Friends. Friends' Iss reposts nudge your For You feed and appear as *"Reposted (Iss) by @friend"*.
-- **Add Link:** paste any YouTube, TikTok or Twitch URL. Spectax detects the platform and short vs long format automatically, then fetches the details.
-- **Installable PWA** for the iOS and Android home screen, with offline app shell and Android share target.
+- **Everything comes in by itself:** no links to paste. A scraper pulls the newest videos from about 85 YouTube channels and 38 TikTok creators every 3 hours.
+- **Variety:** the same creator never shows up twice within 6 videos, and YouTube and TikTok take turns rather than one flooding the feed. Tap **Not interested in …** in a video's drawer to drop a creator (undo it in Settings).
+- **Installable PWA** for the iOS and Android home screen, with an offline app shell.
 
 > **Runs immediately.** With no Supabase keys, everyone watches as a Guest and their Plus / Save / Iss stay on the device (localStorage). The videos are still the real live catalog. Add Supabase keys to get accounts, sync, Friends and live comments.
 
@@ -51,17 +52,18 @@ spectax/
 ├── index.html                    # PWA meta, manifest link, iOS tags
 ├── vite.config.js                # React + Tailwind v4 + vite-plugin-pwa (Workbox)
 ├── public/
-│   ├── manifest.json             # standalone, #0A0A0A, portrait, share_target
+│   ├── manifest.json             # standalone, #0A0A0A, portrait
 │   ├── favicon.svg
 │   ├── icons/                    # 192, 512, maskable-512, apple-touch-icon
 │   └── _redirects                # Netlify SPA fallback (vercel.json for Vercel)
 ├── supabase/
 │   ├── schema.sql                # tables, view, triggers, RPC, RLS, realtime
 │   ├── seed.sql                  # small starter set (generated from src/lib/seed.js)
-│   └── functions/video-metadata/ # Edge Function: YouTube Data API v3 + Twitch Helix + TikTok oEmbed
+│   └── functions/video-metadata/ # optional Edge Function: trending pull via YouTube Data API v3 + Twitch Helix
 ├── scripts/
-│   ├── ingest.mjs                # ★ scrapes real Shorts + long-form → catalog.json (runs in CI every 3 h)
-│   ├── sources.mjs               # ★ the channel list: add any YouTube channel / Twitch login here
+│   ├── ingest.mjs                # ★ scrapes real Shorts, TikToks + long-form → catalog.json (runs in CI every 3 h)
+│   ├── tiktok.mjs                # TikTok: creator embed pages → video ids → confirmed with TikTok oEmbed
+│   ├── sources.mjs               # ★ the source list: YouTube channels, TikTok creators, Twitch logins
 │   └── build-seed-sql.mjs        # regenerate seed.sql after editing seed.js
 ├── tests/                        # node:test: ranking mix, URL detection, feed parser
 └── src/
@@ -69,7 +71,6 @@ spectax/
     ├── lib/
     │   ├── ranking.js            # ★ friend-weighted For You algorithm (70/15/15)
     │   ├── platforms.js          # URL → platform/format/embed detection
-    │   ├── metadata.js           # Add-Link resolver (Edge Fn → oEmbed → manual)
     │   ├── catalog.js            # loads catalog.json
     │   ├── youtubeFeed.js        # YouTube RSS parser (shared by the scraper)
     │   ├── seed.js               # small starter dataset (fallback)
@@ -85,7 +86,7 @@ spectax/
     │   ├── ActionButtons.jsx        # ★ + × = 💬 (vertical stack and horizontal bar)
     │   ├── InfoDrawer.jsx           # ★ tap-title drawer
     │   ├── CommentsSheet.jsx        # ★ slide-up comments (Supabase Realtime)
-    │   ├── AddLinkModal.jsx · SecoreButton.jsx · TopSwitcher.jsx · BottomNav.jsx
+    │   ├── SecoreButton.jsx · TopSwitcher.jsx · BottomNav.jsx
     │   └── BottomSheet.jsx · VideoCard.jsx · Thumb.jsx · Avatar.jsx · RepostedTag.jsx · icons.jsx
     ├── hooks/useWatchTimer.js    # the "watched > 5 s" signal
     └── pages/
@@ -101,17 +102,15 @@ spectax/
 
 ## 2b. Where the videos come from
 
-[`scripts/ingest.mjs`](scripts/ingest.mjs) runs in GitHub Actions **every 3 hours** (and on every push). It reads YouTube's public RSS feeds, so it needs no API key:
+[`scripts/ingest.mjs`](scripts/ingest.mjs) runs in GitHub Actions **every 3 hours** (and on every push). It needs no API keys:
 
-- every channel keeps an auto-playlist of its **Shorts** (`UUSH…`) and one of its **long-form uploads** (`UULF…`). Spectax takes the newest 15 Shorts and 6 long videos from each channel in [`scripts/sources.mjs`](scripts/sources.mjs) (about 45 channels → roughly 650 Shorts and 280 long videos);
-- view counts, titles, publish dates and `#hashtags` come along, and become tags for the algorithm;
-- plus a list of popular Twitch channels for the Grid.
+- **YouTube:** every channel keeps an auto-playlist of its **Shorts** (`UUSH…`) and one of its **long-form uploads** (`UULF…`), both readable as public RSS. Spectax takes the newest 12 Shorts and 6 long videos from each channel in [`scripts/sources.mjs`](scripts/sources.mjs). View counts, titles, publish dates and `#hashtags` come along and become tags for the algorithm (filler tags like `#fyp` and `#shorts` are dropped).
+- **TikTok** ([`scripts/tiktok.mjs`](scripts/tiktok.mjs)): TikTok has no public feed, so for each creator Spectax reads the page TikTok serves for its own *creator embed* (then the profile page), picks out the video ids, and checks every one with TikTok's official **oEmbed** API. Only videos oEmbed confirms (public and embeddable) get in, with their caption and cover. If TikTok blocks a run, the TikToks already live are kept.
+- **Twitch:** a list of popular channels for the Grid.
 
 The result is `catalog.json`, deployed next to the app. Guests load it directly. With Supabase connected, the first signed-in visitor after each new build hands it to the `sync_catalog()` function, which validates every row and rebuilds URLs server-side.
 
-**Add channels:** put `['Name', 'UC…channel id', ['tags']]` in `sources.mjs` and push. A channel's `UC…` id is in its page source (`"channelId"`) or its *Share channel → Copy channel ID* menu. Each run prints one line per channel in the Actions log, so a wrong id shows up as a warning.
-
-**TikTok isn't scraped.** TikTok has no public feed and blocks scrapers, so TikToks come in through **Add Link** (or the Android share sheet) and then flow through the same algorithm.
+**Add sources:** in `sources.mjs`, add `['Name', '@handle', ['tags']]` (or a `UC…` channel id) for YouTube, or `['username', ['tags']]` for TikTok, and push. Each run prints one line per source in the Actions log, so a wrong handle shows up as a warning.
 
 ---
 
@@ -141,7 +140,7 @@ The result is `catalog.json`, deployed next to the app. Guests load it directly.
 | Table / object | Purpose | RLS |
 |---|---|---|
 | `profiles` | one per auth user, created automatically by trigger (guests get `guest_xxxxx`) | public read, owner update |
-| `videos` | unified catalogue (`platform`, `format`, `video_id`, `embed_url`, `title`, `creator`, `thumbnail_url`, `tags`, `score`…) | public read; signed-in users insert; `score` cannot be faked |
+| `videos` | unified catalogue (`platform`, `format`, `video_id`, `embed_url`, `title`, `creator`, `thumbnail_url`, `tags`, `score`…) | public read only; rows arrive through `sync_catalog()`; `score` cannot be faked |
 | `interactions` | `view` +1 · `plus` +3 · `save` +4 · `iss` +5. **Weights are set by a trigger, never by the client** | private to the owner |
 | `secores` | follow a creator (`creator_key`) **or** a user (`target_user_id`) | public read, owner write |
 | `reposts_iss` | Iss reposts, mirrored into `interactions` by a trigger | public read, owner write |
@@ -155,7 +154,7 @@ The result is `catalog.json`, deployed next to the app. Guests load it directly.
 
 ## 4. API keys: YouTube Data API v3 and Twitch Helix
 
-The keys stay **server-side** in a Supabase Edge Function, so they never ship to the browser. Without them, Add Link still works: it falls back to public oEmbed lookups, and you can type the title, creator and tags yourself.
+**Optional.** Spectax doesn't need any API keys: the catalog comes from public feeds. Keys only power the optional trending pull below. They stay **server-side** in a Supabase Edge Function, so they never ship to the browser.
 
 ### YouTube Data API v3 (free: 10,000 units/day, each lookup costs 1)
 
@@ -220,7 +219,8 @@ See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is uni
    - **Friend Iss:** videos your Friends reposted, ranked by how many Friends reposted them
    - **Fresh discovery:** low overlap with your taste, mostly random, nudged by popularity
 4. **Mix 70 / 15 / 15** with a smooth credit scheduler. Each slot, every pool earns its share and the richest pool spends one credit. This gives an even rhythm with no clumps. Empty pools hand their slots to the others.
-5. **Live re-ranking:** after Plus, Save, Iss or Secore, everything past the next video in your Scroll queue is re-ranked straight away.
+5. **Variety:** each further video by the same creator scores lower (×0.72 each time, slower for Secored creators). A pick may not repeat a creator from the last 6 slots (2 for Secored ones), and after 3 in a row from one platform the next pick comes from the other if one is near the top. If nothing else fits, the rules relax rather than leave a gap. Creators you marked *Not interested* are left out entirely.
+6. **Live re-ranking:** after Plus, Save, Iss or Secore, everything past the next video in your Scroll queue is re-ranked straight away.
 
 ---
 
@@ -229,13 +229,13 @@ See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is uni
 - **GitHub Pages (free, already wired up):** `.github/workflows/deploy-pages.yml` builds and deploys on every push. One-time setup: go to **repo Settings → Pages → Source: GitHub Actions**. The app goes live at `https://<user>.github.io/<repo>/`. To switch on accounts, add the repo *variables* `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under **Settings → Secrets and variables → Actions → Variables**. The same workflow re-scrapes the catalog every 3 hours. GitHub pauses scheduled workflows after 60 days with no repo activity; any push (or *Run workflow*) restarts them.
 - **Vercel:** import the repo. `vercel.json` handles SPA rewrites. Add the two `VITE_` env vars.
 - **Netlify:** the build command is `npm run build` and the publish directory is `dist`. `public/_redirects` handles SPA routing.
-- **Install on Android:** open the site in Chrome and choose **Install app**. Spectax also shows up in the Share sheet, so you can share a link straight into it.
+- **Install on Android:** open the site in Chrome and choose **Install app**.
 - **Install on iOS:** open the site in Safari, tap **Share**, then **Add to Home Screen**.
 
 ### Embed notes
 
 - **Twitch** requires the page's domain as `parent`. Spectax fills this in automatically. Twitch only embeds on **HTTPS** domains, plus `localhost`.
-- **TikTok** uses the official Embed Player (`tiktok.com/player/v1/{id}`), controlled over `postMessage`. If a browser blocks it, Spectax shows an *Open on TikTok* fallback.
+- **TikTok** uses the official Embed Player (`tiktok.com/player/v1/{id}`), controlled over `postMessage`. Each TikTok is its own player, so on iPhone a TikTok can need one tap to start with sound (Spectax shows *Tap to play with sound* and passes the tap through). If a browser blocks it, Spectax shows an *Open on TikTok* fallback.
 - **Sound:** every YouTube Short plays through **one** persistent player (`FeedStage.jsx`) that sits behind the feed, follows your swipe, and swaps videos with `loadVideoById`. Phones (iOS above all) only allow sound after a tap *inside* the player. When that's needed, Spectax shows **Tap to play with sound** and lets that tap fall through to the player. Because the player is never recreated, that one tap covers the whole session. If you mute, that choice is remembered.
 - **Unplayable videos** (removed, private, embedding disabled) show a small card with *Open on YouTube*, and the feed skips ahead.
 - **Starter dataset:** a few open movies, classics and two TikToks, used only until `catalog.json` loads. Edit `src/lib/seed.js`, then run `node scripts/build-seed-sql.mjs`.

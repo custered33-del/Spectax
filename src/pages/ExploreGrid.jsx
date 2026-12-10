@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useSpectax } from '../context/SpectaxContext.jsx';
-import { useUI } from '../context/UIContext.jsx';
 import TopSwitcher from '../components/TopSwitcher.jsx';
 import VideoCard from '../components/VideoCard.jsx';
-import { SearchIcon, LinkIcon } from '../components/icons.jsx';
+import { SearchIcon } from '../components/icons.jsx';
 import { rankTrending } from '../lib/ranking.js';
 
 const CHIPS = [
@@ -17,7 +16,6 @@ const CHIPS = [
 /** Grid View — long-form YouTube, Twitch streams/clips, and trending. */
 export default function ExploreGrid() {
   const { ready, videos, buildFeed, affinity, friendRepostMap } = useSpectax();
-  const { openAddLink } = useUI();
   const [chip, setChip] = useState('foryou');
   const [query, setQuery] = useState('');
 
@@ -94,13 +92,7 @@ export default function ExploreGrid() {
       ) : items.length === 0 ? (
         <div className="px-10 py-20 text-center">
           <p className="text-sm font-medium">{query ? 'No matches' : 'Nothing here yet'}</p>
-          <button
-            type="button"
-            onClick={() => openAddLink()}
-            className="mt-4 inline-flex h-10 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black"
-          >
-            <LinkIcon size={16} /> Add a link
-          </button>
+          <p className="mt-1 text-xs text-dim">{query ? 'Try another word or creator.' : 'Fresh videos are pulled in every few hours.'}</p>
         </div>
       ) : (
         <>

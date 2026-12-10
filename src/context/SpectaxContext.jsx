@@ -20,6 +20,15 @@ function withSet(obj, key, id, on) {
   return { ...obj, [key]: next };
 }
 
+const HIDDEN_KEY = 'spectax:hidden-creators';
+function loadHidden() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
 const ACTION_COPY = {
   plus: ['Plus’d — more like this', 'Removed Plus'],
   save: ['Saved to your collection', 'Removed from Saved'],
@@ -40,6 +49,7 @@ export function SpectaxProvider({ children }) {
   const [friends, setFriends] = useState([]);
   const [friendReposts, setFriendReposts] = useState([]);
   const [tasteVersion, setTasteVersion] = useState(0); // bumps when the algorithm should re-rank
+  const [hiddenCreators, setHiddenCreators] = useState(loadHidden);
   const sessionSeed = useRef(Math.floor(Math.random() * 1e9));
 
   // Latest state for async callbacks
@@ -111,11 +121,13 @@ export function SpectaxProvider({ children }) {
 
   const engaged = useMemo(() => new Set([...mine.plus, ...mine.save, ...mine.iss]), [mine]);
 
-  /** Ranked For You queue for a format ('short' | 'long' | 'all'). */
+  /** Ranked For You queue for a format ('short' | 'long' | 'all'), minus creators you hid. */
   const buildFeed = useCallback(
-    ({ format = 'short', limit = 20, exclude = new Set(), seedOffset = 0 } = {}) =>
+    ({ format = 'short', limit = 20, exclude = new Set(), seedOffset = 0, recent = [] } = {}) =>
       rankForYou({
-        videos: format === 'all' ? videos : videos.filter((v) => v.format === format),
+        videos: videos.filter(
+          (v) => (format === 'all' || v.format === format) && !hiddenCreators.has(creatorKey(v.creator)),
+        ),
         affinity,
         secoredCreators: secores.creators,
         friendReposts,
@@ -124,8 +136,30 @@ export function SpectaxProvider({ children }) {
         exclude,
         limit,
         seed: sessionSeed.current + seedOffset,
+        recent,
       }),
-    [videos, affinity, secores.creators, friendReposts, mine.view, engaged],
+    [videos, affinity, secores.creators, friendReposts, mine.view, engaged, hiddenCreators],
+  );
+
+  /** "Not interested": keeps a creator out of your feeds (remembered on this device). */
+  const hideCreator = useCallback(
+    (creator, hide = true) => {
+      const key = creatorKey(creator);
+      if (!key) return;
+      setHiddenCreators((prev) => {
+        const next = new Set(prev);
+        hide ? next.add(key) : next.delete(key);
+        try {
+          localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
+        } catch {
+          /* private mode */
+        }
+        return next;
+      });
+      setTasteVersion((x) => x + 1);
+      toast(hide ? `You won’t see ${creator} any more` : `${creator} is back in your feed`);
+    },
+    [toast],
   );
 
   // ── Actions ─────────────────────────────────────────────
@@ -213,16 +247,6 @@ export function SpectaxProvider({ children }) {
     [api, uid, loadSocial, toast],
   );
 
-  const addVideo = useCallback(
-    async (meta) => {
-      const res = await api.addVideo(uid, meta);
-      if (!res.existed) setVideos((vs) => [res.video, ...vs]);
-      else if (!live.current.videos.some((v) => v.id === res.video.id)) setVideos((vs) => [res.video, ...vs]);
-      return res;
-    },
-    [api, uid],
-  );
-
   /** Fetches a video not in the local catalogue (deep links). */
   const fetchVideo = useCallback(
     async (id) => {
@@ -259,15 +283,16 @@ export function SpectaxProvider({ children }) {
       trackView,
       toggleSecoreCreator,
       toggleSecoreUser,
-      addVideo,
       fetchVideo,
+      hiddenCreators,
+      hideCreator,
       reloadSocial: loadSocial,
       bumpCommentCount,
     }),
     [
       api, uid, ready, videos, videosById, mine, engaged, affinity, secores, friends, friendReposts,
       friendRepostMap, tasteVersion, buildFeed, toggle, trackView, toggleSecoreCreator, toggleSecoreUser,
-      addVideo, fetchVideo, loadSocial, bumpCommentCount,
+      fetchVideo, hiddenCreators, hideCreator, loadSocial, bumpCommentCount,
     ],
   );
 
