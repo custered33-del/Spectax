@@ -1,0 +1,220 @@
+/**
+ * Spectax "For You" ranking
+ * ─────────────────────────
+ * Social-weighted, tag-affinity recommender that runs on the client.
+ *
+ *  Signals (stored in Supabase `interactions`, weight set server-side):
+ *    watch > 5s  → +1 tag affinity      Plus  (+) → +3
+ *    Save  (×)   → +4                    Iss   (=) → +5
+ *    Secore      → that creator's videos are prioritised
+ *    Friend Iss  → slight boost + "Reposted (Iss) by @friend" tag
+ *
+ *  Mix: 70 % personalised / Secored · 15 % Friend-Iss · 15 % fresh discovery.
+ */
+import { creatorKey } from './platforms.js';
+
+export const WEIGHTS = Object.freeze({ view: 1, plus: 3, save: 4, iss: 5 });
+export const MIX = Object.freeze({ personal: 0.7, friends: 0.15, fresh: 0.15 });
+
+// Tunables
+const SECORE_BOOST = 1.0;       // a Secored creator is roughly worth a strong tag match
+const FRIEND_BOOST = 0.25;      // "slightly boost" videos Friends reposted (=)
+const SEEN_PENALTY = 0.35;      // watched before → still eligible, but sinks
+const ENGAGED_PENALTY = 0.55;   // already Plus/Saved/Iss'd → you've got it
+const FRESH_MAX_MATCH = 0.2;    // fresh pool = little overlap with your taste
+
+/** Deterministic PRNG so a session's feed is stable but different per session. */
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Builds the affinity maps from raw interactions.
+ * (Supabase mode uses the `get_affinity()` RPC instead; same output shape.)
+ * @returns {{tags: Record<string, number>, creators: Record<string, number>}}
+ */
+export function buildAffinity(interactions, videosById) {
+  const tags = {};
+  const creators = {};
+  for (const i of interactions) {
+    const v = videosById.get(i.video_id);
+    if (!v) continue;
+    const w = i.weight ?? WEIGHTS[i.type] ?? 0;
+    for (const t of v.tags || []) tags[t] = (tags[t] || 0) + w;
+    const ck = creatorKey(v.creator);
+    if (ck) creators[ck] = (creators[ck] || 0) + w;
+  }
+  return { tags, creators };
+}
+
+/** Applies an optimistic +/- delta to an affinity map (used right after a tap). */
+export function bumpAffinity(affinity, video, delta) {
+  const tags = { ...affinity.tags };
+  const creators = { ...affinity.creators };
+  for (const t of video.tags || []) tags[t] = Math.max(0, (tags[t] || 0) + delta);
+  const ck = creatorKey(video.creator);
+  if (ck) creators[ck] = Math.max(0, (creators[ck] || 0) + delta);
+  return { tags, creators };
+}
+
+/** 0…1 saturating match between a video's tags and the user's tag affinity. */
+export function tagMatch(video, tagAffinity, scale) {
+  let sum = 0;
+  for (const t of video.tags || []) sum += tagAffinity[t] || 0;
+  return sum / (sum + scale);
+}
+
+/**
+ * Scores every candidate. Exported so the Grid / "Up next" can reuse it.
+ */
+export function scoreVideos(videos, ctx) {
+  const {
+    affinity = { tags: {}, creators: {} },
+    secoredCreators = new Set(),
+    friendRepostMap = new Map(),
+    seen = new Set(),
+    engaged = new Set(),
+    rand = Math.random,
+    now = Date.now(),
+  } = ctx;
+
+  const tagValues = Object.values(affinity.tags);
+  const totalAffinity = tagValues.reduce((a, b) => a + b, 0);
+  // Scale grows with the user's history so one Plus doesn't dominate forever.
+  const scale = Math.max(4, totalAffinity / Math.max(1, Math.sqrt(tagValues.length || 1)));
+
+  return videos.map((v) => {
+    const match = tagMatch(v, affinity.tags, scale);
+    const ck = creatorKey(v.creator);
+    const secored = secoredCreators.has(ck);
+    const creatorAff = affinity.creators[ck] || 0;
+    const reposters = friendRepostMap.get(v.id) || [];
+
+    const ageDays = Math.max(0, (now - new Date(v.created_at || now).getTime()) / 864e5);
+    const popularity = Math.log10(1 + Math.max(0, v.score || 0)) / 5; // ~0…0.6
+    const recency = Math.exp(-ageDays / 21) * 0.15;
+    const jitter = rand() * 0.12;
+
+    let personal =
+      1.2 * match +
+      (secored ? SECORE_BOOST : 0) +
+      (creatorAff / (creatorAff + 12)) * 0.3 +
+      0.25 * popularity +
+      recency +
+      (reposters.length ? FRIEND_BOOST : 0) +
+      jitter;
+
+    if (seen.has(v.id)) personal *= SEEN_PENALTY;
+    if (engaged.has(v.id)) personal *= ENGAGED_PENALTY;
+
+    return { video: v, personal, match, secored, reposters, popularity, jitter };
+  });
+}
+
+/**
+ * Builds the For You queue.
+ *
+ * @param {object}   p
+ * @param {Array}    p.videos            candidate videos (already filtered by format)
+ * @param {object}   p.affinity          { tags, creators }
+ * @param {Set}      p.secoredCreators   creator keys the user Secores
+ * @param {Array}    p.friendReposts     [{ video_id, user: { id, username }, created_at }]
+ * @param {Set}      p.seen              video ids watched > 5s
+ * @param {Set}      p.engaged           video ids the user Plus'd / Saved / Iss'd
+ * @param {Set}      p.exclude           video ids to keep out of this batch
+ * @param {number}   p.limit             queue length
+ * @param {number}   p.seed              PRNG seed
+ * @returns {Array<{video, reason: 'personal'|'secore'|'friend'|'fresh', repostedBy: Array}>}
+ */
+export function rankForYou({
+  videos,
+  affinity,
+  secoredCreators = new Set(),
+  friendReposts = [],
+  seen = new Set(),
+  engaged = new Set(),
+  exclude = new Set(),
+  limit = 30,
+  seed = Date.now(),
+  mix = MIX,
+}) {
+  const rand = mulberry32(seed);
+
+  // Friend Iss map: video id → unique friends who reposted it (newest first)
+  const friendRepostMap = new Map();
+  for (const r of [...friendReposts].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))) {
+    const list = friendRepostMap.get(r.video_id) || [];
+    if (!list.some((u) => u.id === r.user.id)) list.push(r.user);
+    friendRepostMap.set(r.video_id, list);
+  }
+
+  const candidates = videos.filter((v) => !exclude.has(v.id));
+  const scored = scoreVideos(candidates, { affinity, secoredCreators, friendRepostMap, seen, engaged, rand });
+
+  // ── Three pools ───────────────────────────────────────────
+  const personal = [...scored].sort((a, b) => b.personal - a.personal);
+
+  const friends = scored
+    .filter((s) => s.reposters.length && !engaged.has(s.video.id))
+    .map((s) => ({ ...s, f: 0.6 * Math.min(s.reposters.length, 3) / 3 + 0.5 * s.personal }))
+    .sort((a, b) => b.f - a.f);
+
+  const fresh = scored
+    .filter((s) => s.match < FRESH_MAX_MATCH && !s.secored && !seen.has(s.video.id) && !engaged.has(s.video.id))
+    .map((s) => ({ ...s, d: 0.6 * s.popularity + rand() })) // mostly random, nudged by global popularity
+    .sort((a, b) => b.d - a.d);
+
+  // ── Interleave with a smooth "credit" scheduler ───────────
+  // Each slot, every bucket earns its share; the richest non-empty bucket
+  // spends 1 credit. This yields an even 70/15/15 rhythm (no clumps) and
+  // gracefully hands empty buckets' slots to the others.
+  const buckets = [
+    { name: 'personal', share: mix.personal, items: personal, i: 0, credit: 0 },
+    { name: 'friend', share: mix.friends, items: friends, i: 0, credit: 0 },
+    { name: 'fresh', share: mix.fresh, items: fresh, i: 0, credit: 0 },
+  ];
+  const used = new Set();
+  const out = [];
+  const target = Math.min(limit, candidates.length);
+
+  const nextFrom = (b) => {
+    while (b.i < b.items.length && used.has(b.items[b.i].video.id)) b.i++;
+    return b.i < b.items.length ? b.items[b.i] : null;
+  };
+
+  while (out.length < target) {
+    for (const b of buckets) b.credit += b.share;
+    const ready = buckets.filter((b) => nextFrom(b)).sort((a, b) => b.credit - a.credit);
+    if (!ready.length) break;
+    const b = ready[0];
+    const s = nextFrom(b);
+    b.credit -= 1;
+    used.add(s.video.id);
+    out.push({
+      video: s.video,
+      reason: b.name === 'personal' ? (s.secored ? 'secore' : 'personal') : b.name,
+      repostedBy: s.reposters,
+    });
+  }
+  return out;
+}
+
+/** Explore "Trending": global score with a recency half-life + light personal tilt. */
+export function rankTrending(videos, affinity = { tags: {} }) {
+  const now = Date.now();
+  return [...videos]
+    .map((v) => {
+      const ageDays = Math.max(0, (now - new Date(v.created_at || now).getTime()) / 864e5);
+      const heat = Math.log10(1 + Math.max(0, v.score || 0)) * Math.pow(0.5, ageDays / 14);
+      return { v, s: heat + 0.3 * tagMatch(v, affinity.tags, 10) };
+    })
+    .sort((a, b) => b.s - a.s)
+    .map((x) => x.v);
+}
