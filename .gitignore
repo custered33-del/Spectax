@@ -8,3 +8,5 @@ dev-dist
 .DS_Store
 supabase/.temp
 public/catalog.json
+public/catalog-*.json
+public/channels.json

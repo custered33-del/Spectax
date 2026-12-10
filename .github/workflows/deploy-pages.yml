@@ -36,16 +36,16 @@ jobs:
         run: |
           echo "REPO_NAME=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_ENV"
           echo "LIVE_CATALOG=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/catalog.json" >> "$GITHUB_ENV"
-      - name: Scrape the live catalog (YouTube Shorts + TikTok + long-form + Twitch)
+      - name: Scrape the live catalog (YouTube Shorts + TikTok + long-form + Twitch, finds new channels)
         id: ingest
         continue-on-error: true
+        timeout-minutes: 25
         run: node scripts/ingest.mjs public/catalog.json
         env:
           PREVIOUS_CATALOG_URL: ${{ env.LIVE_CATALOG }}
       - name: Keep the previous catalog if scraping failed
         if: steps.ingest.outcome != 'success'
-        run: |
-          curl -fsSL "$LIVE_CATALOG" -o public/catalog.json || echo "::warning::no previous catalog; shipping the starter set only"
+        run: node scripts/restore-catalog.mjs "$LIVE_CATALOG" public || echo "::warning::no previous catalog; shipping the starter set only"
       - name: Build
         run: npm run build
         env:

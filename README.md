@@ -7,7 +7,7 @@ It's a mobile-first PWA built with React (Vite), Tailwind CSS v4 and Supabase (f
 - **Grid view:** a *Shorts for you* shelf, long-form YouTube, Twitch channels, VODs and clips, and Trending. Tapping a card opens a distraction-free player with the same actions.
 - **Spectax actions:** `+` **Plus** (like) · `×` **Save** (private) · `=` **Iss** (repost to your profile and Friends) · 💬 **Comments** (live) · **Secore** (follow a creator or a person).
 - **Friends:** when two people Secore each other they become Friends. Friends' Iss reposts nudge your For You feed and appear as *"Reposted (Iss) by @friend"*.
-- **Everything comes in by itself:** no links to paste. A scraper pulls the newest videos from about 85 YouTube channels and 38 TikTok creators every 3 hours.
+- **Everything comes in by itself:** no links to paste. Every 3 hours a scraper pulls the newest videos from about 85 hand-picked YouTube channels, plus channels it **finds by itself** by searching YouTube for ~100 topics (remembered from run to run, up to 1,200), and 116 TikTok creators. The catalog grows with every run.
 - **Variety:** the same creator never shows up twice within 6 videos, and YouTube and TikTok take turns rather than one flooding the feed. Tap **Not interested in …** in a video's drawer to drop a creator (undo it in Settings).
 - **Installable PWA** for the iOS and Android home screen, with an offline app shell.
 
@@ -62,7 +62,9 @@ spectax/
 │   └── functions/video-metadata/ # optional Edge Function: trending pull via YouTube Data API v3 + Twitch Helix
 ├── scripts/
 │   ├── ingest.mjs                # ★ scrapes real Shorts, TikToks + long-form → catalog.json (runs in CI every 3 h)
+│   ├── discover.mjs              # finds new YouTube channels by topic search (remembered in channels.json)
 │   ├── tiktok.mjs                # TikTok: creator embed pages → video ids → confirmed with TikTok oEmbed
+│   ├── restore-catalog.mjs       # CI fallback: re-ships the live catalog if a scrape fails
 │   ├── sources.mjs               # ★ the source list: YouTube channels, TikTok creators, Twitch logins
 │   └── build-seed-sql.mjs        # regenerate seed.sql after editing seed.js
 ├── tests/                        # node:test: ranking mix, URL detection, feed parser
@@ -71,7 +73,8 @@ spectax/
     ├── lib/
     │   ├── ranking.js            # ★ friend-weighted For You algorithm (70/15/15)
     │   ├── platforms.js          # URL → platform/format/embed detection
-    │   ├── catalog.js            # loads catalog.json
+    │   ├── catalog.js            # loads catalog.json first, the other parts right after
+    │   ├── catalogRows.js        # compact rows (links rebuilt from ids)
     │   ├── youtubeFeed.js        # YouTube RSS parser (shared by the scraper)
     │   ├── seed.js               # small starter dataset (fallback)
     │   ├── supabase.js           # client (null when no keys are set)
@@ -106,7 +109,10 @@ spectax/
 
 - **YouTube:** every channel keeps an auto-playlist of its **Shorts** (`UUSH…`) and one of its **long-form uploads** (`UULF…`), both readable as public RSS. Spectax takes the newest 12 Shorts and 6 long videos from each channel in [`scripts/sources.mjs`](scripts/sources.mjs). View counts, titles, publish dates and `#hashtags` come along and become tags for the algorithm (filler tags like `#fyp` and `#shorts` are dropped).
 - **TikTok** ([`scripts/tiktok.mjs`](scripts/tiktok.mjs)): TikTok has no public feed, so for each creator Spectax reads the page TikTok serves for its own *creator embed* (then the profile page), picks out the video ids, and checks every one with TikTok's official **oEmbed** API. Only videos oEmbed confirms (public and embeddable) get in, with their caption and cover. If TikTok blocks a run, the TikToks already live are kept.
+- **New channels, found automatically** ([`scripts/discover.mjs`](scripts/discover.mjs)): each run searches YouTube for a rotating slice of the topics in `DISCOVERY_TOPICS` (cooking, skateboarding, chess, aviation…) and collects the channels behind the results. A found channel joins the feed only if it's active (posted in the last 4 months) and watched (median 15k+ views); it then contributes its newest 6 Shorts and 2 long videos. Found channels are remembered in `channels.json`, published next to the app, so each run builds on the last. Channels that don't qualify are skipped for 30 days.
 - **Twitch:** a list of popular channels for the Grid.
+
+**Size:** the catalog is split so the app starts fast. `catalog.json` holds the first 3,000 videos (a few from every creator), `catalog-2.json`… hold the rest and load a moment after the first screen. Rows leave out links that can be rebuilt from the video id. *With Supabase connected, only the first file is synced into the database for now.*
 
 The result is `catalog.json`, deployed next to the app. Guests load it directly. With Supabase connected, the first signed-in visitor after each new build hands it to the `sync_catalog()` function, which validates every row and rebuilds URLs server-side.
 
@@ -147,7 +153,7 @@ The result is `catalog.json`, deployed next to the app. Guests load it directly.
 | `comments` | native comments, `comment_count` maintained by a trigger, Realtime enabled | public read, owner write |
 | `friends` (view) | mutual Secores | inherits from `secores` |
 | `get_affinity()` | RPC returning your tag and creator affinity, aggregated in SQL | caller only |
-| `sync_catalog()` / `catalog_version()` | load each new `catalog.json` build into `videos` once; only well-formed YouTube / Twitch-channel rows, URLs rebuilt server-side | signed-in callers |
+| `sync_catalog()` / `catalog_version()` | load each new `catalog.json` build into `videos` once; only well-formed YouTube / TikTok / Twitch-channel rows, URLs rebuilt server-side | signed-in callers |
 | `app_meta` | remembers which catalog build is already synced | public read, no client writes |
 
 ---

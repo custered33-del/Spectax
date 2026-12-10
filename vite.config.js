@@ -19,14 +19,14 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'manifest.json', 'icons/*.png'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,json}'],
-        globIgnores: ['**/catalog.json'], // refreshed every few hours → network-first below
+        globIgnores: ['**/catalog*.json', '**/channels.json'], // refreshed every few hours → network-first below
         navigateFallback: `${base}index.html`,
         // Never hijack Supabase auth / OAuth callbacks.
         navigateFallbackDenylist: [/\/auth\/v1/, /\/rest\/v1/, /\/functions\/v1/],
         runtimeCaching: [
           {
             // The live catalog: always try for the newest build, fall back offline
-            urlPattern: ({ url }) => url.pathname.endsWith('/catalog.json'),
+            urlPattern: ({ url }) => /\/catalog(-\d+)?\.json$/.test(url.pathname),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'spectax-catalog',

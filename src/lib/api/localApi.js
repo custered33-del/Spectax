@@ -10,7 +10,7 @@
 import { STARTER_VIDEOS, RECLASSIFY_AS_LONG } from '../seed.js';
 import { WEIGHTS, buildAffinity } from '../ranking.js';
 import { videoKey } from '../platforms.js';
-import { loadCatalog } from '../catalog.js';
+import { loadCatalog, loadCatalogRest } from '../catalog.js';
 
 const KEY = 'spectax:db:v2';
 const V1_KEY = 'spectax:db:v1';
@@ -95,19 +95,12 @@ function starterRows() {
   }));
 }
 
+const toLocal = (v) => ({ ...v, id: videoKey(v), comment_count: 0, added_by: null, created_at: v.created_at || iso() });
+
 async function ensureCatalog() {
   if (catalog.size) return catalog;
   const { videos } = await loadCatalog();
-  const rows = [
-    ...starterRows(),
-    ...videos.map((v) => ({
-      ...v,
-      id: videoKey(v),
-      comment_count: 0,
-      added_by: null,
-      created_at: v.created_at || iso(),
-    })),
-  ];
+  const rows = [...starterRows(), ...videos.map(toLocal)];
   catalog = new Map(rows.map((r) => [r.id, r]));
   return catalog;
 }
@@ -158,6 +151,18 @@ export const localApi = {
     const merged = new Map(catalog);
     for (const v of getDb().videos) merged.set(v.id, v);
     return clone([...merged.values()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+  },
+
+  /** The rest of the catalog, after the first screen is up. Returns only videos not loaded yet. */
+  async loadMoreVideos() {
+    await ensureCatalog();
+    const added = [];
+    for (const v of (await loadCatalogRest()).map(toLocal)) {
+      if (catalog.has(v.id)) continue;
+      catalog.set(v.id, v);
+      added.push(v);
+    }
+    return clone(added);
   },
 
   async getVideo(id) {

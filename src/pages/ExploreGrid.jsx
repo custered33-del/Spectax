@@ -29,6 +29,7 @@ export default function ExploreGrid() {
     if (q) {
       return videos
         .filter((v) => `${v.title} ${v.creator} ${(v.tags || []).join(' ')}`.toLowerCase().includes(q))
+        .slice(0, 240) // thousands of videos now: keep the result grid light
         .map((video) => ({ video }));
     }
     const long = videos.filter((v) => v.format === 'long');

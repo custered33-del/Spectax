@@ -106,6 +106,28 @@ export function SpectaxProvider({ children }) {
     };
   }, [status, uid, api, loadSocial, toast]);
 
+  // The rest of the catalog arrives after the first screen (thousands more videos)
+  useEffect(() => {
+    if (!ready || !api.loadMoreVideos) return undefined;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const more = await api.loadMoreVideos();
+        if (cancelled || !more.length) return;
+        setVideos((vs) => {
+          const have = new Set(vs.map((v) => v.id));
+          return [...vs, ...more.filter((v) => !have.has(v.id))];
+        });
+      } catch {
+        /* the first part is enough to keep going */
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [ready, api]);
+
   // ── Derived ─────────────────────────────────────────────
   const videosById = useMemo(() => new Map(videos.map((v) => [v.id, v])), [videos]);
 

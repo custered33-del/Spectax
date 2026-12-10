@@ -161,7 +161,24 @@ const PAGES = (u) => [
   ['profile', `https://www.tiktok.com/@${u}`],
 ];
 
-async function scrapeCreator([username, tags], perCreator, verbose) {
+/** Where the video lists sit inside a page's state, and what fields they carry (for the log). */
+export function describeState(data) {
+  const out = [];
+  const walk = (node, path, depth) => {
+    if (!node || typeof node !== 'object' || depth > 12 || out.length >= 6) return;
+    if (Array.isArray(node)) {
+      const first = node.find((x) => x && typeof x === 'object' && VIDEO_ID.test(String(x.id ?? x.itemId ?? '')));
+      if (first) out.push(`${path}[${node.length}] {${Object.keys(first).slice(0, 18).join(',')}}`);
+      else node.slice(0, 3).forEach((x, i) => walk(x, `${path}[${i}]`, depth + 1));
+      return;
+    }
+    for (const [k, v] of Object.entries(node)) walk(v, path ? `${path}.${k}` : k, depth + 1);
+  };
+  walk(data, '', 0);
+  return out;
+}
+
+async function scrapeCreator([username, tags], perCreator, verbose, known) {
   if (!USERNAME.test(username)) {
     console.log(`::warning title=TikTok @${username}::not a valid TikTok username`);
     return [];
@@ -173,6 +190,7 @@ async function scrapeCreator([username, tags], perCreator, verbose) {
       const { res, body } = await get(url);
       candidates = extractTikTokVideos(body, username);
       notes.push(`${label}: ${describePage(res, body)}, ${candidates.length} ids`);
+      if (verbose) for (const b of stateBlobs(body)) if (b.data) notes.push(`${b.id} → ${describeState(b.data).join(' ; ') || 'no video lists'}`);
     } catch (err) {
       notes.push(`${label}: ${err.message}`);
     }
@@ -183,8 +201,16 @@ async function scrapeCreator([username, tags], perCreator, verbose) {
   candidates.sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1));
   const rows = [];
   let rejected = 0;
+  let reused = 0;
   for (const v of candidates.slice(0, perCreator * 2)) {
     if (rows.length >= perCreator) break;
+    // Already confirmed by an earlier run: no need to ask oEmbed again
+    const prev = known.get(v.id);
+    if (prev) {
+      rows.push({ ...prev, views: Math.max(prev.views || 0, v.views || 0) });
+      reused++;
+      continue;
+    }
     try {
       const o = await oembed(username, v.id);
       if (o) rows.push(toRow(username, tags, v, o));
@@ -193,7 +219,7 @@ async function scrapeCreator([username, tags], perCreator, verbose) {
       rejected++;
     }
   }
-  const msg = `${rows.length} videos${rejected ? ` (${rejected} rejected by oEmbed)` : ''}`;
+  const msg = `${rows.length} videos${reused ? ` (${reused} known)` : ''}${rejected ? `, ${rejected} rejected by oEmbed` : ''}`;
   if (verbose || !rows.length) console.log(`  TikTok @${username}: ${notes.join(' | ')}`);
   console.log(rows.length ? `::notice title=TikTok @${username}::${msg}` : `::warning title=TikTok @${username}::${msg}`);
   return rows;
@@ -201,16 +227,18 @@ async function scrapeCreator([username, tags], perCreator, verbose) {
 
 /**
  * @param {Array<[string, string[]]>} creators  [username, tags]
+ * @param {object} o
+ * @param {Map}    o.known  video id → catalog row from the live catalog (skips re-checking those)
  * @returns {Promise<object[]>} catalog rows
  */
-export async function scrapeTikTok(creators, { perCreator = 6, concurrency = 3 } = {}) {
+export async function scrapeTikTok(creators, { perCreator = 10, concurrency = 3, known = new Map() } = {}) {
   const out = [];
   let i = 0;
   await Promise.all(
     Array.from({ length: concurrency }, async () => {
       while (i < creators.length) {
         const idx = i++;
-        out[idx] = await scrapeCreator(creators[idx], perCreator, idx < 2).catch((err) => {
+        out[idx] = await scrapeCreator(creators[idx], perCreator, idx < 1, known).catch((err) => {
           console.log(`::warning title=TikTok @${creators[idx][0]}::${err.message}`);
           return [];
         });
