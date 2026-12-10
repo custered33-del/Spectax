@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import FeedStage from '../components/player/FeedStage.jsx';
@@ -8,9 +9,10 @@ import TopSwitcher from '../components/TopSwitcher.jsx';
 import RepostedTag from '../components/RepostedTag.jsx';
 import Avatar from '../components/Avatar.jsx';
 import { ActionStack } from '../components/ActionButtons.jsx';
-import { SoundOffIcon, SoundOnIcon, PlusIcon, Logo, PlayIcon, ExternalIcon } from '../components/icons.jsx';
+import { SoundOffIcon, SoundOnIcon, PlusIcon, Logo, PlayIcon } from '../components/icons.jsx';
 import { useWatchTimer } from '../hooks/useWatchTimer.js';
-import { creatorKey, platformLabel, sourceUrl } from '../lib/platforms.js';
+import { creatorKey, platformLabel } from '../lib/platforms.js';
+import { channelPath } from '../lib/liveApi.js';
 import { compact } from '../lib/format.js';
 
 const BATCH = 12;
@@ -37,6 +39,9 @@ export default function ScrollFeed({ visible = true }) {
   const [settled, setSettled] = useState(0);
   const [paused, setPaused] = useState(false);
   const [stage, setStage] = useState({ key: null, state: -1, started: false, error: null, needsGesture: false });
+  // The TikTok on screen: a handle to its player, and whether TikTok itself says it's muted
+  const ttHandle = useRef(null);
+  const [ttMuted, setTtMuted] = useState(false);
   const containerRef = useRef(null);
   const stageRef = useRef(null);
   const progressRef = useRef(null);
@@ -126,6 +131,7 @@ export default function ScrollFeed({ visible = true }) {
       activeRef.current = i;
       setActive(i);
       setPaused(false);
+      setTtMuted(false);
     }
     placeStage();
     clearTimeout(settleTimer.current);
@@ -172,10 +178,28 @@ export default function ScrollFeed({ visible = true }) {
     return () => clearTimeout(t);
   }, [stage.error, stage.key, visible, queue, go]);
 
-  const onTap = () => {
-    if (muted) setMuted(false);
-    else setPaused((p) => !p);
+  // Sound on, straight from the tap: for a TikTok the call goes to its player right away,
+  // so one tap is enough even when TikTok started it muted on its own.
+  const soundOn = () => {
+    setMuted(false);
+    setTtMuted(false);
+    ttHandle.current?.unMute();
+    ttHandle.current?.play();
   };
+
+  const onTap = () => {
+    if (muted || ttMuted) return soundOn();
+    if (paused) ttHandle.current?.play();
+    else ttHandle.current?.pause();
+    setPaused((p) => !p);
+  };
+
+  const onSoundButton = () => {
+    if (muted || ttMuted) return soundOn();
+    ttHandle.current?.mute();
+    setMuted(true);
+  };
+  const silent = muted || ttMuted;
 
   if (ready && shortCount === 0) {
     return (
@@ -239,6 +263,9 @@ export default function ScrollFeed({ visible = true }) {
               needsGesture={i === settled && needsGesture}
               muted={muted}
               paused={paused && i === active}
+              ttRef={i === active ? ttHandle : null}
+              onTtMute={i === active ? setTtMuted : null}
+              onSkip={() => i === activeRef.current && go(1)}
               onTap={onTap}
               onDoubleTap={() => !mine.plus.has(item.video.id) && toggle(item.video, 'plus')}
             />
@@ -251,17 +278,17 @@ export default function ScrollFeed({ visible = true }) {
       {/* Sound toggle — sits in the switcher row */}
       <button
         type="button"
-        onClick={toggleMuted}
-        aria-label={muted ? 'Turn sound on' : 'Mute'}
+        onClick={onSoundButton}
+        aria-label={silent ? 'Turn sound on' : 'Mute'}
         className="glass absolute top-[calc(env(safe-area-inset-top)+14px)] right-3 z-30 grid size-9 place-items-center rounded-full hairline"
       >
-        {muted ? <SoundOffIcon size={17} /> : <SoundOnIcon size={17} />}
+        {silent ? <SoundOffIcon size={17} /> : <SoundOnIcon size={17} />}
       </button>
 
-      {muted && ready && queue.length > 0 && (
+      {silent && ready && queue.length > 0 && (
         <button
           type="button"
-          onClick={() => setMuted(false)}
+          onClick={soundOn}
           className="glass absolute top-[calc(env(safe-area-inset-top)+62px)] left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold hairline animate-fade-in"
         >
           <SoundOffIcon size={15} /> Tap for sound
@@ -278,15 +305,19 @@ export default function ScrollFeed({ visible = true }) {
 
 function ScrollSlide({
   item, active, settledHere, render, visible, revealed, stagePlaying, stageError, needsGesture,
-  muted, paused, onTap, onDoubleTap,
+  muted, paused, ttRef, onTtMute, onSkip, onTap, onDoubleTap,
 }) {
   const { video, reason, repostedBy } = item;
   const { trackView, secores, toggleSecoreCreator } = useSpectax();
   const { openInfo } = useUI();
+  const navigate = useNavigate();
+  const channel = channelPath(video);
+  const openChannel = () => (channel ? navigate(channel) : openInfo(video, { reason }));
   const isTikTok = video.platform === 'tiktok';
   const [ttPlaying, setTtPlaying] = useState(null);
   const [ttFailed, setTtFailed] = useState(false);
   const [ttGesture, setTtGesture] = useState(false);
+  const [ttCover, setTtCover] = useState(false); // our own cover while a TikTok is paused (hides TikTok's "more" screen)
   const [burst, setBurst] = useState(null);
   const tapTimer = useRef(null);
   const lastTap = useRef(0);
@@ -310,6 +341,22 @@ function ScrollSlide({
   useEffect(() => {
     if (ttPlaying) setTtGesture(false);
   }, [ttPlaying]);
+  useEffect(() => {
+    if (isTikTok && paused) setTtCover(true);
+  }, [isTikTok, paused]);
+  useEffect(() => {
+    if (!active || (!paused && ttPlaying)) setTtCover(false);
+  }, [ttPlaying, active, paused]);
+
+  const failed = stageError != null || ttFailed;
+  // A TikTok that won't play here: move on by itself, like YouTube ones do
+  const skipRef = useRef(onSkip);
+  skipRef.current = onSkip;
+  useEffect(() => {
+    if (!ttFailed || !active || !visible) return undefined;
+    const t = setTimeout(() => skipRef.current?.(), 1800);
+    return () => clearTimeout(t);
+  }, [ttFailed, active, visible]);
 
   // Single tap → sound on / pause · double tap → Plus with a burst
   const onPointerUp = (e) => {
@@ -326,7 +373,6 @@ function ScrollSlide({
     tapTimer.current = setTimeout(onTap, 280);
   };
 
-  const failed = stageError != null || ttFailed;
   const gesture = needsGesture || ttGesture;
   const secored = secores.creators.has(creatorKey(video.creator));
 
@@ -349,14 +395,23 @@ function ScrollSlide({
 
           {isTikTok && active && !ttFailed && (
             <TikTokPlayer
+              ref={ttRef}
               video={video}
               active={visible && !paused}
               muted={muted}
               variant="feed"
               onPlayState={setTtPlaying}
+              onMuteChange={onTtMute}
               onError={() => setTtFailed(true)}
               onStall={() => setTtFailed(true)}
             />
+          )}
+
+          {isTikTok && active && ttCover && (
+            <div className="absolute inset-0 z-[5] bg-ink">
+              <Thumb video={video} hiRes className="absolute inset-0 size-full" />
+              <div className="absolute inset-0 bg-black/30" />
+            </div>
           )}
 
           {/* Tap layer — keeps iframes from swallowing scroll gestures. Steps aside when the browser needs a tap on the player itself. */}
@@ -386,15 +441,7 @@ function ScrollSlide({
           {failed && active && (
             <div className="pointer-events-auto absolute inset-x-8 top-1/2 z-20 -translate-y-1/2 rounded-2xl bg-black/70 p-4 text-center backdrop-blur hairline animate-fade-in">
               <p className="text-sm font-medium">Can’t play this one here</p>
-              <p className="mt-1 text-xs text-dim">{isTikTok ? 'TikTok blocked the embed.' : 'Skipping to the next…'}</p>
-              <a
-                href={sourceUrl(video)}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-black"
-              >
-                Open on {platformLabel(video.platform, video.format)} <ExternalIcon size={13} />
-              </a>
+              <p className="mt-1 text-xs text-dim">Skipping to the next…</p>
             </div>
           )}
 
@@ -415,7 +462,7 @@ function ScrollSlide({
           {/* Right rail: creator + actions */}
           <div className="bottom-nav-offset pointer-events-auto absolute right-2.5 z-20 mb-5 flex flex-col items-center gap-5">
             <div className="relative mb-1">
-              <button type="button" onClick={() => openInfo(video, { reason })} aria-label={`About ${video.creator}`} className="block">
+              <button type="button" onClick={openChannel} aria-label={`${video.creator}’s channel`} className="block">
                 <Avatar profile={{ display_name: video.creator, username: creatorKey(video.creator) }} size={46} className="ring-2 ring-white/90" />
               </button>
               <button
@@ -433,22 +480,27 @@ function ScrollSlide({
             <ActionStack video={video} />
           </div>
 
-          {/* Caption → info drawer */}
+          {/* Caption: name → their channel · the rest → info drawer */}
           <div className="bottom-nav-offset pointer-events-auto absolute right-[76px] left-4 z-20 mb-5 space-y-2">
             <RepostedTag users={repostedBy} />
+            <button
+              type="button"
+              onClick={openChannel}
+              className="flex max-w-full items-center gap-2 text-left text-[15px] font-bold tracking-tight drop-shadow"
+              aria-label={`${video.creator}’s channel`}
+            >
+              <span className="truncate">{video.creator || 'Unknown'}</span>
+              {reason === 'secore' && (
+                <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold backdrop-blur">Secored</span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => openInfo(video, { reason })}
               className="block w-full text-left"
               aria-label={`Details for ${video.title}`}
             >
-              <p className="flex items-center gap-2 truncate text-[15px] font-bold tracking-tight drop-shadow">
-                <span className="truncate">{video.creator || 'Unknown'}</span>
-                {reason === 'secore' && (
-                  <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold backdrop-blur">Secored</span>
-                )}
-              </p>
-              <p className="mt-1 line-clamp-2 text-[13.5px] leading-snug text-white/90 drop-shadow">{video.title}</p>
+              <p className="line-clamp-2 text-[13.5px] leading-snug text-white/90 drop-shadow">{video.title}</p>
               <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-white/55">
                 <span>{platformLabel(video.platform, video.format)}</span>
                 {video.views > 0 && <span>· {compact(video.views)} views</span>}

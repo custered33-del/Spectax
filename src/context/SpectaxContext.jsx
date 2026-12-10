@@ -279,6 +279,30 @@ export function SpectaxProvider({ children }) {
     [api],
   );
 
+  /**
+   * Adds videos from live search / channel pages to the catalog and the feed.
+   * → { all: the rows with their Spectax ids (so results link to /watch/:id), added: how many are new }
+   */
+  const importVideos = useCallback(
+    async (rows) => {
+      if (!rows?.length || !api.importVideos) return { all: [], added: 0 };
+      const { all, added } = await api.importVideos(rows);
+      if (added.length || all.some((r) => r.channel_id)) {
+        const byId = new Map(all.map((r) => [r.id, r]));
+        setVideos((vs) => {
+          const have = new Set(vs.map((v) => v.id));
+          const merged = vs.map((v) => {
+            const r = byId.get(v.id);
+            return r && !v.channel_id && r.channel_id ? { ...v, channel_id: r.channel_id } : v;
+          });
+          return [...merged, ...added.filter((v) => !have.has(v.id))];
+        });
+      }
+      return { all, added: added.length };
+    },
+    [api],
+  );
+
   const bumpCommentCount = useCallback((videoId, delta) => {
     setVideos((vs) =>
       vs.map((v) => (v.id === videoId ? { ...v, comment_count: Math.max(0, (v.comment_count || 0) + delta) } : v)),
@@ -306,6 +330,7 @@ export function SpectaxProvider({ children }) {
       toggleSecoreCreator,
       toggleSecoreUser,
       fetchVideo,
+      importVideos,
       hiddenCreators,
       hideCreator,
       reloadSocial: loadSocial,
@@ -314,7 +339,7 @@ export function SpectaxProvider({ children }) {
     [
       api, uid, ready, videos, videosById, mine, engaged, affinity, secores, friends, friendReposts,
       friendRepostMap, tasteVersion, buildFeed, toggle, trackView, toggleSecoreCreator, toggleSecoreUser,
-      fetchVideo, hiddenCreators, hideCreator, loadSocial, bumpCommentCount,
+      fetchVideo, importVideos, hiddenCreators, hideCreator, loadSocial, bumpCommentCount,
     ],
   );
 

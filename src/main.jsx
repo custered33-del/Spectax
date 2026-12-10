@@ -2,6 +2,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
+import { captureInstallPrompt } from './lib/install.js';
+
+captureInstallPrompt();
 
 // iOS ignores user-scalable=no in Safari; block pinch-zoom gestures explicitly.
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {

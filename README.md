@@ -116,6 +116,26 @@ spectax/
 
 The result is `catalog.json`, deployed next to the app. Guests load it directly. With Supabase connected, the first signed-in visitor after each new build hands it to the `sync_catalog()` function, which validates every row and rebuilds URLs server-side.
 
+### Live search, channel pages and related videos
+
+Search, channel pages and *Up next* go beyond the catalog through a small scraper API in [`server/`](server/). It reads YouTube's and TikTok's public pages (no API keys) and answers in the catalog's own row format, so **everything you search for or open is added to your feed** (kept on your device in `spectax:imported`).
+
+- `?op=search&q=…` searches all of YouTube (videos, Shorts, channels) plus the TikTok account with that name. `?op=more&token=…` gives the next page, so results never run out.
+- `?op=channel&platform=youtube&id=…` takes a `UC…` id, an `@handle` or a channel's name and returns its Shorts and videos (RSS + channel tabs) and related channels. `platform=tiktok` takes a username.
+- `?op=related&v=…` returns what YouTube lists next to a video.
+- It only reaches fixed YouTube / TikTok addresses built from inputs that match strict patterns. Each caller gets about 40 requests a minute. Answers are cached for 10 minutes. CORS allows only the app (`ALLOWED_ORIGINS`).
+
+Run it locally with `npm run api` (port 8787), and start the app with `VITE_API_URL=http://localhost:8787 npm run dev`. Without `VITE_API_URL` the app says live search isn't connected and searches the catalog only.
+
+**Deploy on Tencent CloudBase:** create the environment in the **Singapore** region (`ap-singapore`). Mainland-China regions can't reach YouTube or TikTok.
+
+1. Run `npm run build:api` to bundle `server/` into `cloudfunctions/spectax-api/index.js`.
+2. Run `ENV_ID=<your env id> tcb fn deploy spectax-api` (settings in [`cloudbaserc.json`](cloudbaserc.json): Node 18, 30 s timeout).
+3. Turn on HTTP access for the function.
+4. Set the repo variable `VITE_API_URL` to its address.
+
+Every push also runs `scripts/scraper-selftest.mjs` in Actions against the real sites, so the log shows whether search, channels and related still work.
+
 **Add sources:** in `sources.mjs`, add `['Name', '@handle', ['tags']]` (or a `UC…` channel id) for YouTube, or `['username', ['tags']]` for TikTok, and push. Each run prints one line per source in the Actions log, so a wrong handle shows up as a warning.
 
 ---
@@ -235,15 +255,17 @@ See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is uni
 - **GitHub Pages (free, already wired up):** `.github/workflows/deploy-pages.yml` builds and deploys on every push. One-time setup: go to **repo Settings → Pages → Source: GitHub Actions**. The app goes live at `https://<user>.github.io/<repo>/`. To switch on accounts, add the repo *variables* `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under **Settings → Secrets and variables → Actions → Variables**. The same workflow re-scrapes the catalog every 3 hours. GitHub pauses scheduled workflows after 60 days with no repo activity; any push (or *Run workflow*) restarts them.
 - **Vercel:** import the repo. `vercel.json` handles SPA rewrites. Add the two `VITE_` env vars.
 - **Netlify:** the build command is `npm run build` and the publish directory is `dist`. `public/_redirects` handles SPA routing.
+- **App only:** in a browser tab Spectax shows only an install screen (with an *Install* button where the browser offers one). It runs once opened from the home screen or as a desktop app. Automated tests can set `localStorage['spectax:allow-browser'] = '1'`, and `npm run dev` is never gated.
 - **Install on Android:** open the site in Chrome and choose **Install app**.
 - **Install on iOS:** open the site in Safari, tap **Share**, then **Add to Home Screen**.
 
 ### Embed notes
 
 - **Twitch** requires the page's domain as `parent`. Spectax fills this in automatically. Twitch only embeds on **HTTPS** domains, plus `localhost`.
-- **TikTok** uses the official Embed Player (`tiktok.com/player/v1/{id}`), controlled over `postMessage`. Each TikTok is its own player, so on iPhone a TikTok can need one tap to start with sound (Spectax shows *Tap to play with sound* and passes the tap through). If a browser blocks it, Spectax shows an *Open on TikTok* fallback.
+- **TikTok** uses the official Embed Player (`tiktok.com/player/v1/{id}`), controlled over `postMessage`. Each TikTok is its own player, so a TikTok can start muted when the browser blocks sound in it. The player reports that, the sound icon shows it, and one tap sends *unMute* straight to it. Pausing puts the video's own poster over TikTok's "more" screen. If it won't start again after a pause, it reloads and continues from the same moment. A TikTok that can't play is skipped.
 - **Sound:** every YouTube Short plays through **one** persistent player (`FeedStage.jsx`) that sits behind the feed, follows your swipe, and swaps videos with `loadVideoById`. Phones (iOS above all) only allow sound after a tap *inside* the player. When that's needed, Spectax shows **Tap to play with sound** and lets that tap fall through to the player. Because the player is never recreated, that one tap covers the whole session. If you mute, that choice is remembered.
-- **Unplayable videos** (removed, private, embedding disabled) show a small card with *Open on YouTube*, and the feed skips ahead.
+- **Long-form** plays in Spectax's own player (`LongPlayer.jsx`). YouTube's frame runs without its controls, and its title bar and logo are cropped out. On top sit Spectax's controls: seek bar, ±10 s double-tap, sound, speed, full screen (turned sideways on phones), and autoplay of the next video.
+- **Unplayable videos** (removed, private, embedding disabled) are skipped. Spectax never sends you out to YouTube or TikTok; sharing gives a Spectax link.
 - **Starter dataset:** a few open movies, classics and two TikToks, used only until `catalog.json` loads. Edit `src/lib/seed.js`, then run `node scripts/build-seed-sql.mjs`.
 - **Zoom:** double-tap and pinch zoom are disabled so double-tap can mean Plus, and inputs use 16 px text so iOS doesn't zoom into them.
 - Spectax plays through the official players only. It never downloads or re-hosts video.

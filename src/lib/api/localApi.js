@@ -11,6 +11,7 @@ import { STARTER_VIDEOS, RECLASSIFY_AS_LONG } from '../seed.js';
 import { WEIGHTS, buildAffinity } from '../ranking.js';
 import { videoKey } from '../platforms.js';
 import { loadCatalog, loadCatalogRest } from '../catalog.js';
+import { loadImported, saveImported } from '../imported.js';
 
 const KEY = 'spectax:db:v2';
 const V1_KEY = 'spectax:db:v1';
@@ -102,6 +103,8 @@ async function ensureCatalog() {
   const { videos } = await loadCatalog();
   const rows = [...starterRows(), ...videos.map(toLocal)];
   catalog = new Map(rows.map((r) => [r.id, r]));
+  // What you found through live search / channel pages stays in your feed
+  for (const r of loadImported().map(toLocal)) if (!catalog.has(r.id)) catalog.set(r.id, r);
   return catalog;
 }
 
@@ -163,6 +166,31 @@ export const localApi = {
       added.push(v);
     }
     return clone(added);
+  },
+
+  /**
+   * Adds videos found by live search / channel pages to the catalog (kept on this device).
+   * Returns every row with its Spectax id; `added` = the ones that weren't here before.
+   */
+  async importVideos(rows) {
+    await ensureCatalog();
+    const all = [];
+    const added = [];
+    for (const r of rows.map(toLocal)) {
+      const have = catalog.get(r.id);
+      if (have) {
+        // fill in what the catalog row lacked (channel id, views)
+        if (!have.channel_id && r.channel_id) have.channel_id = r.channel_id;
+        if (!(have.views > 0) && r.views > 0) have.views = r.views;
+        all.push(have);
+      } else {
+        catalog.set(r.id, r);
+        added.push(r);
+        all.push(r);
+      }
+    }
+    saveImported(added);
+    return clone({ all, added });
   },
 
   async getVideo(id) {

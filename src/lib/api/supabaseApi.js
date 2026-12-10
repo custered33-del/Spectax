@@ -4,6 +4,7 @@
  */
 import { supabase } from '../supabase.js';
 import { loadCatalog } from '../catalog.js';
+import { videoKey } from '../platforms.js';
 
 const PROFILE_COLS = 'id, username, display_name, avatar_url, bio, is_guest, created_at';
 
@@ -44,6 +45,15 @@ export const supabaseApi = {
       console.warn('Catalog sync skipped:', err.message);
     }
     return ok(await supabase.from('videos').select('*').order('created_at', { ascending: false }).limit(2500));
+  },
+
+  /**
+   * Live search results join this visit's feed. (Sharing them into the videos
+   * table for everyone comes with the CloudBase backend.)
+   */
+  async importVideos(rows) {
+    const all = rows.map((r) => ({ ...r, id: videoKey(r), comment_count: 0, added_by: null }));
+    return { all, added: all };
   },
 
   async getVideo(id) {

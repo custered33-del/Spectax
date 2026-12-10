@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import TopSwitcher from '../components/TopSwitcher.jsx';
 import VideoCard from '../components/VideoCard.jsx';
+import SearchResults from '../components/SearchResults.jsx';
 import { SearchIcon } from '../components/icons.jsx';
 import { rankTrending } from '../lib/ranking.js';
 
@@ -17,21 +19,20 @@ const CHIPS = [
 export default function ExploreGrid() {
   const { ready, videos, buildFeed, affinity, friendRepostMap } = useSpectax();
   const [chip, setChip] = useState('foryou');
-  const [query, setQuery] = useState('');
+  // The search lives in the address (?q=) so it's still there when you come back from a video
+  const [params, setParams] = useSearchParams();
+  const query = params.get('q') || '';
+  const setQuery = (v) => setParams(v ? { q: v } : {}, { replace: true });
 
   const shelf = useMemo(
     () => (chip === 'foryou' && !query.trim() ? buildFeed({ format: 'short', limit: 12, seedOffset: 7 }).map((i) => i.video) : []),
     [chip, query, buildFeed],
   );
 
+  const searching = query.trim().length > 0;
+
   const items = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (q) {
-      return videos
-        .filter((v) => `${v.title} ${v.creator} ${(v.tags || []).join(' ')}`.toLowerCase().includes(q))
-        .slice(0, 240) // thousands of videos now: keep the result grid light
-        .map((video) => ({ video }));
-    }
+    if (searching) return [];
     const long = videos.filter((v) => v.format === 'long');
     switch (chip) {
       case 'foryou':
@@ -47,7 +48,7 @@ export default function ExploreGrid() {
       default:
         return [];
     }
-  }, [chip, query, videos, buildFeed, affinity]);
+  }, [chip, searching, videos, buildFeed, affinity]);
 
   return (
     <div className="h-full overflow-y-auto pb-nav no-scrollbar">
@@ -59,8 +60,10 @@ export default function ExploreGrid() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search videos, creators, #tags"
+            placeholder="Search YouTube, TikTok, @accounts"
             aria-label="Search"
+            type="search"
+            enterKeyHint="search"
             className="h-full min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-faint"
           />
         </label>
@@ -84,7 +87,9 @@ export default function ExploreGrid() {
         )}
       </div>
 
-      {!ready ? (
+      {searching ? (
+        <SearchResults query={query} />
+      ) : !ready ? (
         <div className="grid grid-cols-2 gap-3 p-3">
           {Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="aspect-video animate-pulse rounded-2xl bg-surface" />
@@ -92,8 +97,8 @@ export default function ExploreGrid() {
         </div>
       ) : items.length === 0 ? (
         <div className="px-10 py-20 text-center">
-          <p className="text-sm font-medium">{query ? 'No matches' : 'Nothing here yet'}</p>
-          <p className="mt-1 text-xs text-dim">{query ? 'Try another word or creator.' : 'Fresh videos are pulled in every few hours.'}</p>
+          <p className="text-sm font-medium">Nothing here yet</p>
+          <p className="mt-1 text-xs text-dim">Fresh videos are pulled in every few hours.</p>
         </div>
       ) : (
         <>
@@ -110,7 +115,7 @@ export default function ExploreGrid() {
               <h2 className="px-4 pt-6 text-[13px] font-semibold tracking-tight">Watch</h2>
             </section>
           )}
-          {chip === 'shorts' && !query ? (
+          {chip === 'shorts' ? (
             <div className="grid grid-cols-3 gap-2 p-3">
               {items.map(({ video }) => (
                 <VideoCard key={video.id} video={video} variant="short" />

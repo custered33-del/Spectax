@@ -2,7 +2,6 @@ import { useSpectax } from '../context/SpectaxContext.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import { PlusIcon, SaveIcon, IssIcon, CommentIcon, ShareIcon } from './icons.jsx';
 import { compact } from '../lib/format.js';
-import { sourceUrl } from '../lib/platforms.js';
 
 /**
  * The Spectax action system.
@@ -84,7 +83,8 @@ export function ActionBar({ video }) {
   const { toast } = useUI();
 
   const share = async () => {
-    const url = sourceUrl(video);
+    // A Spectax link: it opens in the app, not on YouTube / TikTok
+    const url = `${window.location.origin}${import.meta.env.BASE_URL}watch/${encodeURIComponent(video.id)}`;
     try {
       if (navigator.share) await navigator.share({ title: video.title, url });
       else {

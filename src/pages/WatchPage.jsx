@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import VideoPlayer from '../components/player/VideoPlayer.jsx';
+import LongPlayer from '../components/player/LongPlayer.jsx';
+import { useUI } from '../context/UIContext.jsx';
 import { compact, timeAgo } from '../lib/format.js';
 import { ActionBar } from '../components/ActionButtons.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
@@ -10,16 +12,33 @@ import RepostedTag from '../components/RepostedTag.jsx';
 import Thumb from '../components/Thumb.jsx';
 import { BackIcon, PlatformDot } from '../components/icons.jsx';
 import { useWatchTimer } from '../hooks/useWatchTimer.js';
-import { platformLabel, twitchLabel } from '../lib/platforms.js';
+import { creatorKey, platformLabel, twitchLabel } from '../lib/platforms.js';
+import { channelPath, live, liveEnabled } from '../lib/liveApi.js';
 
 /** Distraction-free in-app player for any video (long-form first, shorts in 9:16). */
 export default function WatchPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { ready, videosById, fetchVideo, trackView, buildFeed, friendRepostMap, affinity } = useSpectax();
+  const { ready, videosById, fetchVideo, trackView, buildFeed, friendRepostMap, affinity, importVideos, hiddenCreators } = useSpectax();
+  const { muted, setMuted } = useUI();
   const [missing, setMissing] = useState(false);
   const [playing, setPlaying] = useState(null);
+  const [related, setRelated] = useState([]);
   const video = videosById.get(id);
+
+  // What YouTube shows next to this video: pulled in live and added to your feed
+  useEffect(() => {
+    setRelated([]);
+    if (!liveEnabled || !video || video.platform !== 'youtube') return undefined;
+    const ctrl = new AbortController();
+    live
+      .related(video.video_id, { signal: ctrl.signal })
+      .then((r) => importVideos(r.videos))
+      .then(({ all }) => !ctrl.signal.aborted && setRelated(all))
+      .catch(() => {});
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [video?.id, importVideos]);
 
   useEffect(() => {
     setMissing(false);
@@ -34,7 +53,7 @@ export default function WatchPage() {
 
   useWatchTimer({ key: id, active: Boolean(video), playing, onThreshold: () => video && trackView(video) });
 
-  const upNext = useMemo(
+  const ranked = useMemo(
     () =>
       video
         ? buildFeed({ format: video.format === 'long' ? 'long' : 'all', limit: 12, exclude: new Set([video.id]) })
@@ -43,6 +62,23 @@ export default function WatchPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [video?.id, ready],
   );
+  // Related to this video first (same format), then your For You picks
+  const upNext = useMemo(() => {
+    if (!video) return [];
+    const seen = new Set([video.id]);
+    const out = [];
+    const rel = related.filter((v) => v.format === video.format && !hiddenCreators.has(creatorKey(v.creator)));
+    for (const item of [...rel.slice(0, 10).map((v) => ({ video: v })), ...ranked]) {
+      if (seen.has(item.video.id)) continue;
+      seen.add(item.video.id);
+      out.push(item);
+    }
+    return out.slice(0, 20);
+  }, [video, related, ranked, hiddenCreators]);
+
+  const next = upNext[0]?.video;
+  const playNext = useCallback(() => next && navigate(`/watch/${next.id}`, { replace: true }), [next, navigate]);
+  const channel = video ? channelPath(video) : null;
 
   const back = () => (window.history.length > 1 ? navigate(-1) : navigate('/explore'));
 
@@ -78,7 +114,18 @@ export default function WatchPage() {
 
       <div className={isShort ? 'flex justify-center bg-black' : 'bg-black'}>
         <div className={`relative overflow-hidden bg-black ${isShort ? 'aspect-[9/16] h-[70dvh] max-w-full' : 'aspect-video w-full'}`}>
-          {video ? (
+          {video?.platform === 'youtube' ? (
+            <LongPlayer
+              key={video.id}
+              video={video}
+              aspect={isShort ? 9 / 16 : 16 / 9}
+              muted={muted}
+              onMutedChange={setMuted}
+              onPlayState={setPlaying}
+              next={next}
+              onNext={playNext}
+            />
+          ) : video ? (
             <VideoPlayer video={video} active muted={false} variant="full" onPlayState={setPlaying} />
           ) : (
             <div className="absolute inset-0 animate-pulse bg-surface" />
@@ -99,11 +146,23 @@ export default function WatchPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Avatar profile={{ username: video.creator, display_name: video.creator }} size={40} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{video.creator || 'Unknown creator'}</p>
-              <p className="text-xs text-dim">{platformLabel(video.platform, video.format)}</p>
-            </div>
+            {channel ? (
+              <Link to={channel} className="flex min-w-0 flex-1 items-center gap-3" aria-label={`${video.creator}’s channel`}>
+                <Avatar profile={{ username: video.creator, display_name: video.creator }} size={40} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{video.creator}</span>
+                  <span className="block text-xs text-dim">See all their videos</span>
+                </span>
+              </Link>
+            ) : (
+              <>
+                <Avatar profile={{ username: video.creator, display_name: video.creator }} size={40} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{video.creator || 'Unknown creator'}</p>
+                  <p className="text-xs text-dim">{platformLabel(video.platform, video.format)}</p>
+                </div>
+              </>
+            )}
             {video.creator && <SecoreButton creator={video.creator} />}
           </div>
 
@@ -124,7 +183,7 @@ export default function WatchPage() {
 
           {upNext.length > 0 && (
             <section className="space-y-3 pt-2">
-              <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-dim">Up next for you</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-dim">Up next</h2>
               <ul className="space-y-3">
                 {upNext.map(({ video: v, repostedBy }) => (
                   <li key={v.id}>
