@@ -3,6 +3,8 @@
  * (server/dev.mjs) and the Cloudflare Worker (server/worker.mjs).
  *
  *   GET ?op=search&q=…                    YouTube + TikTok results for a search
+ *   GET ?op=search&q=…&type=shorts        YouTube Shorts only
+ *   GET ?op=accounts&q=…                  every account with that name or a close one
  *   GET ?op=more&token=…                  the next page of a search
  *   GET ?op=channel&platform=youtube&id=… UC… id, @handle or a channel's name
  *   GET ?op=channel&platform=tiktok&id=…  TikTok username
@@ -17,7 +19,7 @@ import * as scraper from './scraper.mjs';
 const RX = scraper.RX;
 const NAME = /^[^\u0000-\u001f<>]{1,80}$/;
 const CACHE_MS = 10 * 60 * 1000;
-const RATE = { windowMs: 60 * 1000, max: 40 };
+const RATE = { windowMs: 60 * 1000, max: 120 }; // one search asks several things (accounts, Shorts, more pages)
 const DEFAULT_ORIGINS = ['https://custered33-del.github.io', 'http://localhost:5173', 'http://localhost:4173'];
 
 const cache = new Map(); // key → { at, body }
@@ -54,7 +56,14 @@ export function route(params) {
   if (op === 'search') {
     const q = String(params.get('q') || '').trim();
     if (!q || q.length > 100 || !NAME.test(q)) return { error: 'q: 1–100 characters' };
-    return { key: `search:${q.toLowerCase()}`, run: () => scraper.search(q) };
+    const type = params.get('type');
+    if (type && type !== 'shorts') return { error: 'type: shorts' };
+    return { key: `search:${type || 'all'}:${q.toLowerCase()}`, run: () => scraper.search(q, { type }) };
+  }
+  if (op === 'accounts') {
+    const q = String(params.get('q') || '').trim();
+    if (!q || q.length > 100 || !NAME.test(q)) return { error: 'q: 1–100 characters' };
+    return { key: `accounts:${q.toLowerCase()}`, run: () => scraper.accounts(q) };
   }
   if (op === 'more') {
     const token = String(params.get('token') || '');
@@ -80,7 +89,7 @@ export function route(params) {
     if (!RX.videoId.test(v)) return { error: 'bad video id' };
     return { key: `rel:${v}`, run: () => scraper.related(v) };
   }
-  return { error: 'op: search, more, channel or related' };
+  return { error: 'op: search, accounts, more, channel or related' };
 }
 
 /**

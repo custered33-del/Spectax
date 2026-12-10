@@ -120,10 +120,19 @@ The result is `catalog.json`, deployed next to the app. Guests load it directly.
 
 Search, channel pages and *Up next* go beyond the catalog through a small scraper API in [`server/`](server/). It reads YouTube's and TikTok's public pages (no API keys) and answers in the catalog's own row format, so **everything you search for or open is added to your feed** (kept on your device in `spectax:imported`).
 
-- `?op=search&q=…` searches all of YouTube (videos, Shorts, channels) plus the TikTok account with that name. `?op=more&token=…` gives the next page, so results never run out.
+- `?op=search&q=…` searches all of YouTube (videos, Shorts, channels) plus the TikTok account with that name. `&type=shorts` gives YouTube Shorts only. `?op=more&token=…` gives the next page, so results never run out.
+- `?op=accounts&q=…` finds every account with that name or a close spelling, small ones included. It uses YouTube's channel search and TikTok usernames the name could be (`zach king` → `zachking`, `zach_king`, `zach.king`). It also tries TikTok accounts a web search (DuckDuckGo, then Bing) turns up, and the TikTok handle of a matching YouTube channel. TikTok accounts come with their videos. Each account is marked `close` when its name matches.
 - `?op=channel&platform=youtube&id=…` takes a `UC…` id, an `@handle` or a channel's name and returns its Shorts and videos (RSS + channel tabs) and related channels. `platform=tiktok` takes a username.
 - `?op=related&v=…` returns what YouTube lists next to a video.
-- It only reaches fixed YouTube / TikTok addresses built from inputs that match strict patterns. Each caller gets about 40 requests a minute. Answers are cached for 10 minutes. CORS allows only the app (`ALLOWED_ORIGINS`).
+- It only reaches fixed YouTube / TikTok addresses built from inputs that match strict patterns (plus the two fixed web-search pages above). Each caller gets about 120 requests a minute. Answers are cached for 10 minutes. CORS allows only the app (`ALLOWED_ORIGINS`).
+
+**What a search does in the app:** it shows the first results straight away and adds them to your feed. Then it digs deeper by itself:
+- every account with that name or a close one;
+- YouTube Shorts with titles like the search (two pages);
+- two more pages of results;
+- the videos YouTube lists next to the top three results.
+
+It then scrapes every video from the closest-named accounts (up to five, or the top two if none are close). Everything it finds goes into your feed. Changing the search stops it.
 
 Run it locally with `npm run api` (port 8787), and start the app with `VITE_API_URL=http://localhost:8787 npm run dev`. Without `VITE_API_URL` the app says live search isn't connected and searches the catalog only.
 
@@ -257,7 +266,7 @@ See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is uni
 ### Embed notes
 
 - **Twitch** requires the page's domain as `parent`. Spectax fills this in automatically. Twitch only embeds on **HTTPS** domains, plus `localhost`.
-- **TikTok** uses the official Embed Player (`tiktok.com/player/v1/{id}`), controlled over `postMessage`. Each TikTok is its own player, so a TikTok can start muted when the browser blocks sound in it. The player reports that, the sound icon shows it, and one tap sends *unMute* straight to it. Pausing puts the video's own poster over TikTok's "more" screen. If it won't start again after a pause, it reloads and continues from the same moment. A TikTok that can't play is skipped.
+- **TikTok** uses the official Embed Player (`tiktok.com/player/v1/{id}`), controlled over `postMessage`. Each TikTok is its own player, so a TikTok can start muted when the browser blocks sound in it. The player reports that, the sound icon shows it, and one tap sends *unMute* straight to it. Whenever a TikTok isn't playing, the video's own poster covers the player, so TikTok's paused and stopped screens ("More videos on TikTok") never show. If it won't start with sound, it starts without, and one tap turns the sound on. If it won't start at all, it goes back to TikTok's start screen. Only a tap in the middle (its play button) reaches it, so a stray tap can't hit TikTok's other buttons. If it won't start again after a pause, it reloads once and continues from the same moment. A TikTok that can't play is skipped.
 - **Sound:** every YouTube Short plays through **one** persistent player (`FeedStage.jsx`) that sits behind the feed, follows your swipe, and swaps videos with `loadVideoById`. Phones (iOS above all) only allow sound after a tap *inside* the player. When that's needed, Spectax shows **Tap to play with sound** and lets that tap fall through to the player. Because the player is never recreated, that one tap covers the whole session. If you mute, that choice is remembered.
 - **Long-form** plays in Spectax's own player (`LongPlayer.jsx`). YouTube's frame runs without its controls, and its title bar and logo are cropped out. On top sit Spectax's controls: seek bar, ±10 s double-tap, sound, speed, full screen (turned sideways on phones), and autoplay of the next video.
 - **Unplayable videos** (removed, private, embedding disabled) are skipped. Spectax never sends you out to YouTube or TikTok; sharing gives a Spectax link.

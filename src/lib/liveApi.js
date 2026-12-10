@@ -44,7 +44,9 @@ async function call(params, { signal } = {}) {
 }
 
 export const live = {
-  search: (q, opts) => call({ op: 'search', q }, opts),
+  search: (q, opts = {}) => call({ op: 'search', q, ...(opts.type ? { type: opts.type } : {}) }, opts),
+  /** Every YouTube / TikTok account with that name or a close one (TikTok ones with videos). */
+  accounts: (q, opts) => call({ op: 'accounts', q }, opts),
   more: (token, opts) => call({ op: 'more', token }, opts),
   channel: (platform, id, opts) => call({ op: 'channel', platform, id }, opts),
   related: (videoId, opts) => call({ op: 'related', v: videoId }, opts),

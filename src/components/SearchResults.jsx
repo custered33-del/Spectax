@@ -6,19 +6,38 @@ import { useAddChannels } from '../hooks/useAddChannels.js';
 import { live, liveEnabled } from '../lib/liveApi.js';
 import { creatorKey } from '../lib/platforms.js';
 
-const idle = { q: '', videos: [], channels: [], next: null, status: 'idle', added: 0 };
+// first/top: the first answer's next-page token and top YouTube videos, kept as they were for digging deeper
+const idle = { q: '', videos: [], related: [], channels: [], next: null, first: null, top: '', status: 'idle', added: 0 };
+
+const chanKey = (c) => `${c.platform}:${String(c.id).toLowerCase()}`;
+
+/** Adds new accounts to a list; accounts named like the search come first. */
+function mergeChannels(have, incoming) {
+  const map = new Map(have.map((c) => [chanKey(c), c]));
+  for (const c of incoming) {
+    const old = map.get(chanKey(c));
+    map.set(chanKey(c), old ? { ...old, close: old.close || c.close } : c);
+  }
+  const list = [...map.values()];
+  return [...list.filter((c) => c.close), ...list.filter((c) => !c.close)];
+}
 
 /**
  * Search: what's already on Spectax instantly, then live results from all of
- * YouTube plus the TikTok account with that name. Every result is added to your
- * feed automatically, and scrolling down keeps loading more.
+ * YouTube and TikTok. Every result is added to your feed automatically. Then it
+ * digs deeper by itself: every account with that name or a close one (small
+ * ones too), YouTube Shorts with titles like it, more pages of results, the
+ * videos YouTube lists next to the top results, and every video from the
+ * closest-named accounts. Scrolling down keeps loading more.
  */
 export default function SearchResults({ query }) {
   const { videos, importVideos } = useSpectax();
   const [res, setRes] = useState(idle);
+  const [deep, setDeep] = useState({ q: '', busy: false, accounts: 0 });
   const [loadingMore, setLoadingMore] = useState(false);
+  const moreBusy = useRef(false);
   const sentinel = useRef(null);
-  const { add, progress, doneIds } = useAddChannels();
+  const { add, scrape, progress, doneIds } = useAddChannels();
   const q = query.trim();
 
   // Live search, a moment after you stop typing
@@ -34,7 +53,8 @@ export default function SearchResults({ query }) {
         const r = await live.search(q, { signal: ctrl.signal });
         const { all, added } = await importVideos(r.videos);
         if (ctrl.signal.aborted) return;
-        setRes({ q, videos: all, channels: r.channels, next: r.next, status: 'done', added });
+        const top = all.filter((v) => v.platform === 'youtube').slice(0, 3).map((v) => v.video_id).join(',');
+        setRes({ ...idle, q, videos: all, channels: mergeChannels([], r.channels), next: r.next, first: r.next, top, status: 'done', added });
       } catch (err) {
         if (!ctrl.signal.aborted) setRes({ ...idle, q, status: err.message || 'error' });
       }
@@ -45,30 +65,111 @@ export default function SearchResults({ query }) {
     };
   }, [q, importVideos]);
 
-  const loadMore = useCallback(async () => {
-    if (!res.next || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const r = await live.more(res.next);
-      const { all, added } = await importVideos(r.videos);
+  /** Adds videos (and accounts) from any later answer to the feed and to these results. */
+  const absorb = useCallback(
+    async (rq, r, { into = 'videos', signal, next } = {}) => {
+      const { all, added } = await importVideos(r.videos || []);
+      if (signal?.aborted) return;
       setRes((prev) => {
-        if (prev.q !== q) return prev;
-        const have = new Set(prev.videos.map((v) => v.id));
-        const chans = new Set(prev.channels.map((c) => c.id));
+        if (prev.q !== rq) return prev;
+        const have = new Set([...prev.videos, ...prev.related].map((v) => v.id));
         return {
           ...prev,
-          videos: [...prev.videos, ...all.filter((v) => !have.has(v.id))],
-          channels: [...prev.channels, ...r.channels.filter((c) => !chans.has(c.id))],
-          next: r.next,
+          [into]: [...prev[into], ...all.filter((v) => !have.has(v.id))],
+          channels: r.channels?.length ? mergeChannels(prev.channels, r.channels) : prev.channels,
           added: prev.added + added,
+          ...(next !== undefined ? { next } : {}),
         };
       });
+    },
+    [importVideos],
+  );
+
+  /** One more page of YouTube results → the next page's token (null at the end). */
+  const fetchPage = useCallback(
+    async (token, rq, signal) => {
+      const r = await live.more(token, { signal });
+      await absorb(rq, r, { signal, next: r.next });
+      return r.next;
+    },
+    [absorb],
+  );
+
+  const loadMore = useCallback(async () => {
+    if (!res.next || moreBusy.current) return;
+    moreBusy.current = true;
+    setLoadingMore(true);
+    try {
+      await fetchPage(res.next, q);
     } catch {
-      setRes((prev) => ({ ...prev, next: null }));
+      setRes((prev) => (prev.q === q ? { ...prev, next: null } : prev));
     } finally {
+      moreBusy.current = false;
       setLoadingMore(false);
     }
-  }, [res.next, loadingMore, importVideos, q]);
+  }, [res.next, q, fetchPage]);
+
+  // Dig deeper once the first results are in (stops if you change the search)
+  const ready = res.status === 'done' && res.q === q;
+  const firstNext = ready ? res.first : null;
+  const topIds = ready ? res.top : '';
+  useEffect(() => {
+    if (!ready) return undefined;
+    const ctrl = new AbortController();
+    const { signal } = ctrl;
+    const quiet = (p) => p.catch(() => null);
+    const t = setTimeout(async () => {
+      setDeep({ q, busy: true, accounts: 0 });
+      const found = quiet(
+        live.accounts(q, { signal }).then(async (r) => {
+          await absorb(q, r, { signal });
+          return r.channels;
+        }),
+      );
+      await Promise.all([
+        found,
+        // Shorts with titles like the search: two pages
+        quiet(
+          live.search(q, { type: 'shorts', signal }).then(async (r) => {
+            await absorb(q, r, { signal });
+            if (r.next && !signal.aborted) await absorb(q, await live.more(r.next, { signal }), { signal });
+          }),
+        ),
+        // Two more pages of the main results
+        quiet(
+          (async () => {
+            if (moreBusy.current) return;
+            moreBusy.current = true;
+            try {
+              let token = firstNext;
+              for (let i = 0; i < 2 && token && !signal.aborted; i++) token = await fetchPage(token, q, signal);
+            } finally {
+              moreBusy.current = false;
+            }
+          })(),
+        ),
+        // What YouTube lists next to the top results
+        ...topIds
+          .split(',')
+          .filter(Boolean)
+          .map((id) => quiet(live.related(id, { signal }).then((r) => absorb(q, { videos: r.videos }, { into: 'related', signal })))),
+      ]);
+      // Every video from the accounts named like the search (or the top two if none are)
+      const channels = (await found) || [];
+      const close = channels.filter((c) => c.close);
+      const pick = close.length ? close.slice(0, 5) : channels.slice(0, 2);
+      if (pick.length && !signal.aborted) {
+        setDeep((d) => (d.q === q ? { ...d, accounts: pick.length } : d));
+        const { added } = await scrape(pick, { signal });
+        if (!signal.aborted) setRes((prev) => (prev.q === q ? { ...prev, added: prev.added + added } : prev));
+      }
+      if (!signal.aborted) setDeep((d) => (d.q === q ? { ...d, busy: false } : d));
+    }, 300);
+    return () => {
+      clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [ready, q, firstNext, topIds, absorb, fetchPage, scrape]);
 
   // Endless results: load the next page as you near the bottom
   useEffect(() => {
@@ -93,6 +194,11 @@ export default function SearchResults({ query }) {
     return out;
   }, [res.videos, local]);
 
+  const relatedOnly = useMemo(() => {
+    const seen = new Set(merged.map((v) => v.id));
+    return res.related.filter((v) => !seen.has(v.id));
+  }, [res.related, merged]);
+
   const shorts = merged.filter((v) => v.format === 'short');
   const longs = merged.filter((v) => v.format === 'long');
 
@@ -112,6 +218,7 @@ export default function SearchResults({ query }) {
   }, [res.channels, local, q]);
 
   const searching = res.status === 'loading';
+  const digging = deep.busy && deep.q === q && res.status === 'done';
   const failed = !['idle', 'loading', 'done'].includes(res.status);
 
   return (
@@ -120,7 +227,8 @@ export default function SearchResults({ query }) {
         {!liveEnabled && 'Showing what’s on Spectax. Live search across YouTube and TikTok switches on once the Spectax server is connected.'}
         {liveEnabled && q.length < 2 && 'Type a little more to search all of YouTube and TikTok.'}
         {searching && 'Searching all of YouTube and TikTok…'}
-        {res.status === 'done' && (res.added > 0 ? `Added ${res.added} new videos to your feed.` : 'Everything here is in your feed.')}
+        {res.status === 'done' && (res.added > 0 ? `Added ${res.added} new videos to your feed.` : digging ? '' : 'Everything here is in your feed.')}
+        {digging && (deep.accounts ? ` Adding every video from ${deep.accounts} matching account${deep.accounts > 1 ? 's' : ''}…` : ' Finding every account and related video…')}
         {failed && res.status}
       </p>
 
@@ -171,7 +279,18 @@ export default function SearchResults({ query }) {
         </section>
       )}
 
-      {!searching && merged.length === 0 && accounts.length === 0 && (
+      {relatedOnly.length > 0 && (
+        <section className="pt-5">
+          <h2 className="px-4 text-[13px] font-semibold tracking-tight">Related videos</h2>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+            {relatedOnly.map((v) => (
+              <VideoCard key={v.id} video={v} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!searching && !digging && merged.length === 0 && relatedOnly.length === 0 && accounts.length === 0 && (
         <div className="px-10 py-16 text-center">
           <p className="text-sm font-medium">No matches</p>
           <p className="mt-1 text-xs text-dim">Try another word, creator or @account.</p>

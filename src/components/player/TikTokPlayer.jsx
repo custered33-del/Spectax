@@ -6,12 +6,16 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
  * the player reports onPlayerReady / onStateChange / onCurrentTime / onMute /
  * onError back.
  *
- * Two things this takes care of:
+ * What this takes care of:
  *  - Sound: a fresh TikTok frame may start muted when the browser blocks sound
  *    in it. It reports that (onMute) so the app can show it truthfully, and the
  *    parent can call unMute() straight from a tap, so one tap is enough.
+ *  - Blocked start: if it won't start with sound, it starts without (always
+ *    allowed) and says so, so the next tap turns the sound on.
  *  - Pausing: if the player doesn't start again after a pause, it is reloaded
- *    and continues from where it was.
+ *    once and continues from where it was.
+ *  - fresh(): a reload back to TikTok's own start screen (its play button in
+ *    the middle) instead of the "More videos" screen it shows when stopped.
  */
 const ORIGIN = 'https://www.tiktok.com';
 
@@ -34,9 +38,18 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
   const [reloads, setReloads] = useState(0);
   const latest = useRef({});
   latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall };
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0 });
+  // quiet: we muted it ourselves because it wouldn't start with sound
+  // waitForTap: back on TikTok's start screen, waiting for a tap on its play button
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false });
   const stallTimer = useRef(null);
   const resumeTimer = useRef(null);
+  const startTimer = useRef(null);
+
+  const reload = () => {
+    state.current.seekOnReady = state.current.time;
+    state.current.autoReloads += 1;
+    setReloads((n) => n + 1);
+  };
 
   const send = (type, value) => {
     frameRef.current?.contentWindow?.postMessage({ 'x-tiktok-player': true, type, value }, ORIGIN);
@@ -48,8 +61,16 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     mute: () => send('mute'),
     // Re-sent a moment later too: TikTok sometimes drops one sent while it's starting
     unMute: () => {
+      state.current.quiet = false;
       send('unMute');
       setTimeout(() => send('unMute'), 250);
+    },
+    // Back to TikTok's own start screen, with sound, for a tap on its play button
+    fresh: () => {
+      if (state.current.playing) return;
+      state.current.quiet = false;
+      state.current.waitForTap = true;
+      reload();
     },
   }));
 
@@ -75,14 +96,21 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
         case 'onStateChange':
           if (data.value === 1) {
             state.current.playing = true;
+            state.current.autoReloads = 0;
             clearTimeout(resumeTimer.current);
+            clearTimeout(startTimer.current);
             L.onPlayState?.(true);
             // Started without sound although sound is on? Ask again now that it's playing.
-            if (!L.muted) send('unMute');
+            if (!L.muted && !state.current.quiet) send('unMute');
           }
-          if (data.value === 2) {
+          if (data.value === 2 || data.value === 0) {
             state.current.playing = false;
             L.onPlayState?.(false);
+            // Ended (shouldn't, it loops): go round again rather than show TikTok's end screen
+            if (data.value === 0 && L.active) {
+              send('seekTo', 0);
+              send('play');
+            }
           }
           break;
         case 'onCurrentTime':
@@ -103,6 +131,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     return () => {
       clearTimeout(stallTimer.current);
       clearTimeout(resumeTimer.current);
+      clearTimeout(startTimer.current);
       window.removeEventListener('message', onMessage);
     };
   }, [video.video_id, reloads]);
@@ -113,15 +142,26 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       send('seekTo', state.current.seekOnReady);
       state.current.seekOnReady = 0;
     }
-    send(muted ? 'mute' : 'unMute');
+    send(muted || state.current.quiet ? 'mute' : 'unMute');
     send(active ? 'play' : 'pause');
     clearTimeout(resumeTimer.current);
-    // Resumed after a pause but it doesn't play? Reload it and carry on from the same moment.
-    if (active && !state.current.playing && state.current.time > 0) {
+    clearTimeout(startTimer.current);
+    // First start refused with sound? Start without sound (always allowed); the next tap turns it on.
+    if (active && !muted && !state.current.playing && state.current.time === 0 && !state.current.waitForTap) {
+      startTimer.current = setTimeout(() => {
+        const L = latest.current;
+        if (state.current.playing || !L.active || L.muted) return;
+        state.current.quiet = true;
+        send('mute');
+        send('play');
+        L.onMuteChange?.(true);
+      }, 1500);
+    }
+    // Resumed after a pause but it doesn't play? Reload it once and carry on from the same moment.
+    if (active && !state.current.playing && state.current.time > 0 && state.current.autoReloads < 1) {
       resumeTimer.current = setTimeout(() => {
         if (state.current.playing || !latest.current.active) return;
-        state.current.seekOnReady = state.current.time;
-        setReloads((n) => n + 1);
+        reload();
       }, 2500);
     }
   }, [ready, active, muted]);

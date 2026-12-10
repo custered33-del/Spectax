@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pageJson, innertubeConfig, parseCount, parseAgo, parseLength, videosFromData, channelsFromData, channelMeta, continuationToken } from '../server/parse.mjs';
 import { route, handle, _reset } from '../server/http.mjs';
+import { closeness, tiktokGuesses, tiktokUsersIn } from '../server/scraper.mjs';
 
 const CH = 'UC' + 'a'.repeat(22);
 const CH2 = 'UC' + 'b'.repeat(22);
@@ -137,6 +138,27 @@ test('the API only accepts well-formed requests', () => {
   assert.ok(q({ op: 'related', v: 'https://evil.example/' }).error);
   assert.ok(q({ op: 'more', token: 'short' }).error);
   assert.ok(q({ op: 'fetch', url: 'https://evil.example' }).error);
+  assert.ok(q({ op: 'search', q: 'cats', type: 'shorts' }).run);
+  assert.ok(q({ op: 'search', q: 'cats', type: 'https://evil.example' }).error);
+  assert.ok(q({ op: 'accounts', q: 'zach king' }).run);
+  assert.ok(q({ op: 'accounts', q: '<script>' }).error);
+});
+
+test('search knows which accounts are named like the query', () => {
+  assert.equal(closeness('Zach King', ['ZachKing']), 3);
+  assert.equal(closeness('zach king', ['Zach King Magic']), 2);
+  assert.equal(closeness('mr beest', ['MrBeast']), 1);
+  assert.equal(closeness('khaby lame', ['', '@khaby.lame']), 3);
+  assert.equal(closeness('minecraft', ['Cooking with Ana']), 0);
+  assert.equal(closeness('ab', ['abc']), 2);
+  assert.equal(closeness('abc', ['abd']), 0); // too short to guess spellings
+  assert.deepEqual(tiktokGuesses('Khaby Lame'), ['khabylame', 'khaby_lame', 'khaby.lame']);
+  assert.deepEqual(tiktokGuesses('@zachking'), ['zachking']);
+  assert.deepEqual(tiktokGuesses('a/b'), []);
+  const ddg = '<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.tiktok.com%2F%40zachking%2Fvideo%2F123">x</a>';
+  const bing = '<cite>https://www.tiktok.com › <strong>@khaby.lame</strong></cite><a href="https://www.tiktok.com/@small_one">';
+  assert.deepEqual(tiktokUsersIn(ddg), ['zachking']);
+  assert.deepEqual(tiktokUsersIn(bing).sort(), ['khaby.lame', 'small_one']);
 });
 
 test('the API answers only the app and slows down floods', async () => {
@@ -152,7 +174,7 @@ test('the API answers only the app and slows down floods', async () => {
   assert.equal(post.status, 405);
   // A bad request never reaches the network; a flood gets 429
   let last;
-  for (let i = 0; i < 45; i++) last = await handle({ method: 'GET', query: new URLSearchParams({ op: 'more', token: 'x'.repeat(30) }), ip: '1.2.3.4' }, env);
+  for (let i = 0; i < 125; i++) last = await handle({ method: 'GET', query: new URLSearchParams({ op: 'more', token: 'x'.repeat(30) }), ip: '1.2.3.4' }, env);
   assert.equal(last.status, 429);
   _reset();
 });

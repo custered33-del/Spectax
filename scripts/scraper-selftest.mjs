@@ -1,11 +1,11 @@
 /**
  * Runs the live scraper (server/scraper.mjs) against the real YouTube and TikTok
- * and prints what it found, so a CI log shows whether search, "more", channels
- * and related videos still work. Exits 1 if the search finds nothing at all.
+ * and prints what it found, so a CI log shows whether search, Shorts search,
+ * account finding, "more", channels and related videos still work. Exits 1 if the search finds nothing at all.
  *
  *   node scripts/scraper-selftest.mjs
  */
-import { search, more, channel, related } from '../server/scraper.mjs';
+import { search, accounts, more, channel, related } from '../server/scraper.mjs';
 
 const say = (title, msg) => console.log(process.env.GITHUB_ACTIONS ? `::notice title=${title}::${msg}` : `${title}: ${msg}`);
 const warn = (title, msg) => console.log(process.env.GITHUB_ACTIONS ? `::warning title=${title}::${msg}` : `WARN ${title}: ${msg}`);
@@ -59,6 +59,22 @@ for (const [platform, id] of [
   } else warn(`channel ${platform} ${id}`, 'nothing found');
 }
 
+const sh = await step('search Shorts', () => search('minecraft', { type: 'shorts' }));
+if (sh.out) say('Shorts search "minecraft"', `${sh.out.videos.length} Shorts (${sh.out.videos.filter((r) => r.creator).length} with a creator), next page: ${sh.out.next ? 'yes' : 'no'} in ${sh.ms} ms. ${sample(sh.out.videos)}`);
+
+// Accounts with that name or a close one: YouTube's channel search + TikTok guesses / web search
+for (const q of ['zach king', 'mr beest', 'khaby lame']) {
+  const a = await step(`accounts ${q}`, () => accounts(q));
+  if (a.out) {
+    const ch = a.out.channels;
+    say(
+      `accounts "${q}"`,
+      `${ch.length} accounts (${ch.filter((c) => c.close).length} close, ${ch.filter((c) => c.platform === 'tiktok').length} TikTok), ${a.out.videos.length} TikTok videos in ${a.ms} ms. ` +
+        `${ch.slice(0, 6).map((c) => `${c.platform}:${c.name}${c.close ? '*' : ''} (${c.subscribers || 0})`).join(', ')} · ${a.out.diag}`,
+    );
+  }
+}
+
 const n = await step('search by name', () => channel('youtube', 'Veritasium'));
 if (n.out) say('channel by name "Veritasium"', `${n.out.channel?.id} · ${n.out.videos.length} videos`);
 
@@ -83,6 +99,8 @@ if (API_URL) {
   for (const [label, params] of [
     ['search', { op: 'search', q: 'skateboarding' }],
     ['tiktok account', { op: 'search', q: 'khaby.lame' }],
+    ['Shorts search', { op: 'search', q: 'cats', type: 'shorts' }],
+    ['accounts', { op: 'accounts', q: 'zach king' }],
     ['channel @MrBeast', { op: 'channel', platform: 'youtube', id: '@MrBeast' }],
     ['channel tiktok', { op: 'channel', platform: 'tiktok', id: 'zachking' }],
   ]) {
@@ -91,7 +109,8 @@ if (API_URL) {
       const v = r.j.videos || [];
       longId = longId || v.find((x) => x.platform === 'youtube' && x.format === 'long')?.video_id;
       const line = `HTTP ${r.status}, CORS ${r.cors || 'missing'}: ${v.length} videos (${count(v, 'short')} shorts, ${count(v, 'long')} long, ${v.filter((x) => x.platform === 'tiktok').length} TikToks), ${(r.j.channels || r.j.related || []).length} channels, next: ${r.j.next ? 'yes' : 'no'} in ${r.ms} ms${r.status >= 400 ? ' · ' + r.text.slice(0, 160).replace(/\s+/g, ' ') : ''}`;
-      (r.status === 200 && v.length ? say : warn)(`live API ${label}`, line + (r.j.diag ? ` · fetches: ${r.j.diag}` : ''));
+      const names = label === 'accounts' ? ` · ${(r.j.channels || []).slice(0, 6).map((c) => `${c.platform}:${c.name}${c.close ? '*' : ''}`).join(', ')}` : '';
+      (r.status === 200 && (v.length || (r.j.channels || []).length) ? say : warn)(`live API ${label}`, line + names + (r.j.diag ? ` · fetches: ${r.j.diag}` : ''));
       if (label === 'search' && r.j.next) {
         const m = await ask({ op: 'more', token: r.j.next });
         say('live API more', `HTTP ${m.status}: ${(m.j.videos || []).length} more videos in ${m.ms} ms`);

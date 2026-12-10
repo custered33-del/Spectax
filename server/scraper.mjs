@@ -5,12 +5,14 @@
  * result to its catalog straight away.
  *
  *   search(q)            YouTube videos, Shorts and channels + a TikTok account named like q
+ *   search(q,{type:"shorts"})  YouTube Shorts only
+ *   accounts(q)          every YouTube / TikTok account with that name or a close one
  *   more(token)          the next page of YouTube results for a search
  *   channel(platform,id) a channel's Shorts and videos + channels related to it
  *   related(videoId)     what YouTube lists next to a video
  *
- * Only ever fetches fixed YouTube / TikTok URLs built from validated ids: never a
- * URL a caller supplies.
+ * Only ever fetches fixed YouTube / TikTok URLs built from validated ids (and two
+ * fixed web-search pages, to find TikTok accounts): never a URL a caller supplies.
  */
 import { pageJson, innertubeConfig, videosFromData, channelsFromData, channelMeta, continuationToken } from './parse.mjs';
 import { parseYouTubeFeed, shortsPlaylist, longPlaylist } from '../src/lib/youtubeFeed.js';
@@ -164,27 +166,38 @@ export async function more(token) {
 }
 
 // ── TikTok accounts ───────────────────────────────────────
-export async function tiktokUser(username, { limit = 30 } = {}) {
+/**
+ * A TikTok account's videos from its embed page. `confirm` checks each video with
+ * TikTok's oEmbed (public and embeddable): right for a channel page, too many
+ * requests for a search that looks at several accounts at once.
+ */
+export async function tiktokUser(username, { limit = 30, confirm = true } = {}) {
   const user = username.replace(/^@/, '');
   if (!RX.tiktokUser.test(user)) return null;
-  const { status, text } = await fetchText(`https://www.tiktok.com/embed/@${user}`);
+  const { status, text } = await fetchText(`https://www.tiktok.com/embed/@${user}`, { timeout: 8000 });
   if (status >= 400) return null;
   const found = extractTikTokVideos(text, user).slice(0, limit);
   if (!found.length) return null;
   const profile = tiktokProfile(text, user);
-  // Confirm with oEmbed (public + embeddable); if TikTok's oEmbed is unreachable, trust the embed page
-  let errors = 0;
-  const checked = await mapLimit(found, 6, async (v) => {
-    try {
-      const o = await tiktokOembed(user, v.id);
-      return o ? tiktokRow(user, [], v, o) : null;
-    } catch {
-      errors++;
-      return null;
-    }
-  });
-  let rows = checked.filter(Boolean);
-  if (!rows.length && errors) rows = found.map((v) => tiktokRow(user, [], v, { title: v.desc, thumbnail_url: v.cover }));
+  const fromPage = (v) => tiktokRow(user, [], v, { title: v.desc, thumbnail_url: v.cover });
+  let rows;
+  if (confirm) {
+    // If TikTok's oEmbed is unreachable, trust the embed page
+    let errors = 0;
+    const checked = await mapLimit(found, 6, async (v) => {
+      try {
+        const o = await tiktokOembed(user, v.id);
+        return o ? tiktokRow(user, [], v, o) : null;
+      } catch {
+        errors++;
+        return null;
+      }
+    });
+    rows = checked.filter(Boolean);
+    if (!rows.length && errors) rows = found.map(fromPage);
+  } else {
+    rows = found.map(fromPage);
+  }
   for (const r of rows) r.created_at = r.created_at || idToDate(r.video_id);
   return {
     channel: { platform: 'tiktok', id: user, name: profile?.name || `@${user}`, handle: `@${user}`, avatar: profile?.avatar || null, subscribers: profile?.followers || 0 },
@@ -192,20 +205,165 @@ export async function tiktokUser(username, { limit = 30 } = {}) {
   };
 }
 
-/** Everything for a search box: YouTube results + a TikTok account if one goes by that name. */
-export async function search(q) {
-  const query = String(q || '').trim().slice(0, 100);
+// ── How close a channel's name is to what was searched ────
+const norm = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]/g, '');
+
+/** Levenshtein distance, giving up (→ max + 1) once it passes `max`. */
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      low = Math.min(low, row[j]);
+    }
+    if (low > max) return max + 1;
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+/** 3 = same name, 2 = contains it, 1 = a close spelling, 0 = not close. */
+export function closeness(query, names) {
+  const q = norm(query);
+  if (q.length < 2) return 0;
+  const slack = q.length <= 3 ? 0 : q.length <= 5 ? 1 : q.length <= 10 ? 2 : 3;
+  let best = 0;
+  for (const n of names.map(norm)) {
+    if (!n) continue;
+    if (n === q) return 3;
+    if (n.includes(q) || (n.length >= 4 && n.length * 2 >= q.length && q.includes(n))) best = 2;
+    else if (best < 1 && slack && editDistance(n, q, slack) <= slack) best = 1;
+  }
+  return best;
+}
+
+/** One list of accounts, the closest names first (otherwise in the order found), each marked `close`. */
+function rankChannels(query, channels) {
+  const seen = new Map();
+  for (const c of channels) {
+    const key = `${c.platform}:${String(c.id).toLowerCase()}`;
+    if (!seen.has(key)) seen.set(key, c);
+  }
+  return [...seen.values()]
+    .map((c, i) => ({ c, i, s: closeness(query, [c.name, c.handle, c.platform === 'tiktok' ? c.id : '']) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map(({ c, s }) => ({ ...c, close: s > 0 }));
+}
+
+/** TikTok usernames a name could be: 'khaby lame' → khabylame, khaby_lame, khaby.lame. */
+export function tiktokGuesses(query) {
+  const words = String(query || '')
+    .toLowerCase()
+    .replace(/^@/, '')
+    .split(/[\s_.\-]+/)
+    .filter(Boolean);
+  const out = new Set([words.join(''), words.join('_'), words.join('.')]);
+  return [...out].filter((u) => RX.tiktokUser.test(u)).slice(0, 3);
+}
+
+/** TikTok usernames out of a web search results page (links, or "tiktok.com › @name"). */
+export function tiktokUsersIn(html) {
+  const found = new Set();
+  const text = String(html || '').replace(/<\/?(?:strong|b|span)[^>]*>/g, '');
+  for (const m of text.matchAll(/tiktok\.com(?:\/|%2F|\s*(?:›|&#8250;|&rsaquo;)\s*)(?:@|%40)([\w.]{2,24})/gi)) {
+    const u = m[1].toLowerCase().replace(/\.+$/, '');
+    if (RX.tiktokUser.test(u)) found.add(u);
+  }
+  return [...found];
+}
+
+/**
+ * TikTok accounts the open web knows for a name (TikTok's own search needs a
+ * signed-in app). Best effort: DuckDuckGo, then Bing. Only ever these two fixed
+ * search pages, with the query encoded.
+ */
+async function findTikTokUsers(query, diag) {
+  const q = encodeURIComponent(`${query} tiktok`);
+  const engines = [
+    ['ddg', `https://html.duckduckgo.com/html/?q=${q}`],
+    ['bing', `https://www.bing.com/search?q=${q}&setlang=en&cc=GB`],
+  ];
+  const found = new Set();
+  for (const [name, url] of engines) {
+    try {
+      const { status, text } = await fetchText(url, { timeout: 6000 });
+      const users = status < 400 ? tiktokUsersIn(text) : [];
+      diag?.push(`${name}: ${status}, ${users.length} accounts`);
+      users.forEach((u) => found.add(u));
+    } catch (err) {
+      diag?.push(`${name}: ${err?.name || 'error'}`);
+    }
+    if (found.size >= 3) break;
+  }
+  return [...found];
+}
+
+// ── Search ─────────────────────────────────────────────────
+const cleanQuery = (q) => String(q || '').trim().slice(0, 100);
+const SEARCH_FILTER = { shorts: 'EgIQCQ==', channels: 'EgIQAg==' };
+
+/** YouTube's own results (videos, Shorts, a few channels) + a TikTok account with exactly that name. */
+export async function search(q, { type } = {}) {
+  const query = cleanQuery(q);
   if (!query) return { videos: [], channels: [], next: null };
-  const asUser = query.replace(/^@/, '').replace(/\s+/g, '').toLowerCase();
+  if (type === 'shorts') {
+    // Shorts only: more short videos with titles like the search
+    const data = await innertube('search', { query, params: SEARCH_FILTER.shorts });
+    const token = continuationToken(data);
+    const videos = await fillCreators(videosFromData(data).map((v) => ({ ...ytRow({ ...v, format: 'short' }), handle: v.handle })), 30);
+    return { videos, channels: [], next: token ? packToken({ t: token, k: CLIENT.key || undefined, v: CLIENT.version }) : null };
+  }
   const [yt, tt] = await Promise.all([
     youtubeSearch(query).catch(() => ({ videos: [], channels: [], next: null })),
-    RX.tiktokUser.test(asUser) ? tiktokUser(asUser, { limit: 12 }).catch(() => null) : null,
+    tiktokGuesses(query)[0] ? tiktokUser(tiktokGuesses(query)[0], { limit: 12, confirm: false }).catch(() => null) : null,
   ]);
   const videos = await fillCreators(yt.videos.map((v) => ({ ...ytRow(v), handle: v.handle })));
   return {
     videos: [...(tt?.videos || []), ...videos],
-    channels: [...(tt ? [tt.channel] : []), ...yt.channels],
+    channels: rankChannels(query, [...(tt ? [tt.channel] : []), ...yt.channels]),
     next: yt.next,
+  };
+}
+
+/**
+ * Every account with that name or one close to it: YouTube's channel search
+ * (small channels included) and TikTok accounts by likely username, from a web
+ * search, and with the same handle as a matching YouTube channel. TikTok
+ * accounts come with their videos.
+ */
+export async function accounts(q) {
+  const query = cleanQuery(q);
+  if (!query) return { channels: [], videos: [] };
+  const diag = [];
+  const [ytChannels, webUsers] = await Promise.all([
+    innertube('search', { query, params: SEARCH_FILTER.channels })
+      .then((d) => channelsFromData(d))
+      .catch((err) => {
+        diag.push(`youtube channels: ${err?.message || 'error'}`);
+        return [];
+      }),
+    findTikTokUsers(query, diag).catch(() => []),
+  ]);
+  diag.push(`youtube channels: ${ytChannels.length}`);
+  // Creators often use the same handle on both
+  const sameHandle = ytChannels
+    .filter((c) => c.handle && closeness(query, [c.name, c.handle]) > 0)
+    .map((c) => c.handle.replace(/^@/, '').toLowerCase())
+    .filter((u) => RX.tiktokUser.test(u));
+  const guesses = [...new Set([...tiktokGuesses(query), ...webUsers.slice(0, 4), ...sameHandle.slice(0, 2)])].slice(0, 8);
+  const found = (await mapLimit(guesses, 4, (u) => tiktokUser(u, { limit: 12, confirm: false }).catch(() => null))).filter(Boolean);
+  diag.push(`tiktok: tried ${guesses.join(', ') || 'none'} → found ${found.map((t) => t.channel.id).join(', ') || 'none'}`);
+  return {
+    channels: rankChannels(query, [...found.map((t) => t.channel), ...ytChannels]).slice(0, 40),
+    videos: found.flatMap((t) => t.videos),
+    diag: diag.join(' · '),
   };
 }
 

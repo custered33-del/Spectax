@@ -317,7 +317,6 @@ function ScrollSlide({
   const [ttPlaying, setTtPlaying] = useState(null);
   const [ttFailed, setTtFailed] = useState(false);
   const [ttGesture, setTtGesture] = useState(false);
-  const [ttCover, setTtCover] = useState(false); // our own cover while a TikTok is paused (hides TikTok's "more" screen)
   const [burst, setBurst] = useState(null);
   const tapTimer = useRef(null);
   const lastTap = useRef(0);
@@ -332,21 +331,22 @@ function ScrollSlide({
     }
   }, [active]);
 
-  // TikTok's player can be refused autoplay too → let the next tap reach it
+  // TikTok's player can be refused even a silent start → bring back its own start
+  // screen and let a tap in the middle reach its play button
   useEffect(() => {
     if (!isTikTok || !active || !visible || paused || ttFailed || ttPlaying) return undefined;
-    const t = setTimeout(() => setTtGesture(true), 2500);
+    const t = setTimeout(() => {
+      setTtGesture(true);
+      ttRef?.current?.fresh();
+    }, 3500);
     return () => clearTimeout(t);
-  }, [isTikTok, active, visible, paused, ttFailed, ttPlaying]);
+  }, [isTikTok, active, visible, paused, ttFailed, ttPlaying, ttRef]);
   useEffect(() => {
     if (ttPlaying) setTtGesture(false);
   }, [ttPlaying]);
-  useEffect(() => {
-    if (isTikTok && paused) setTtCover(true);
-  }, [isTikTok, paused]);
-  useEffect(() => {
-    if (!active || (!paused && ttPlaying)) setTtCover(false);
-  }, [ttPlaying, active, paused]);
+  // Our own cover whenever a TikTok isn't playing: TikTok's paused / stopped
+  // screens ("More videos on TikTok") never show
+  const ttCover = isTikTok && active && ttPlaying !== true && !ttFailed;
 
   const failed = stageError != null || ttFailed;
   // A TikTok that won't play here: move on by itself, like YouTube ones do
@@ -370,7 +370,8 @@ function ScrollSlide({
       return;
     }
     lastTap.current = now;
-    tapTimer.current = setTimeout(onTap, 280);
+    // While the player itself needs the tap, a tap beside its play button does nothing
+    if (!gesture) tapTimer.current = setTimeout(onTap, 280);
   };
 
   const gesture = needsGesture || ttGesture;
@@ -407,15 +408,26 @@ function ScrollSlide({
             />
           )}
 
-          {isTikTok && active && ttCover && (
-            <div className="absolute inset-0 z-[5] bg-ink">
+          {ttCover && (
+            <div className="pointer-events-none absolute inset-0 z-[5] bg-ink" data-testid="tt-cover">
               <Thumb video={video} hiRes className="absolute inset-0 size-full" />
-              <div className="absolute inset-0 bg-black/30" />
+              {paused && <div className="absolute inset-0 bg-black/30" />}
             </div>
           )}
 
-          {/* Tap layer — keeps iframes from swallowing scroll gestures. Steps aside when the browser needs a tap on the player itself. */}
-          <div className={`absolute inset-0 z-10 ${gesture ? 'pointer-events-none' : ''}`} onPointerUp={onPointerUp} />
+          {/* Tap layer — keeps iframes from swallowing scroll gestures. When the browser
+              needs a tap on the player itself, only the middle (its play button) lets
+              taps through, so a stray tap can't hit the player's other buttons. */}
+          {gesture ? (
+            <>
+              <div className="absolute inset-x-0 top-0 z-10 h-[35%]" onPointerUp={onPointerUp} />
+              <div className="absolute inset-x-0 bottom-0 z-10 h-[38%]" onPointerUp={onPointerUp} />
+              <div className="absolute top-[35%] left-0 z-10 h-[27%] w-[30%]" onPointerUp={onPointerUp} />
+              <div className="absolute top-[35%] right-0 z-10 h-[27%] w-[30%]" onPointerUp={onPointerUp} />
+            </>
+          ) : (
+            <div className="absolute inset-0 z-10" onPointerUp={onPointerUp} />
+          )}
 
           {gesture && !failed && (
             <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
