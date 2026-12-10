@@ -197,3 +197,8 @@ export function cleanTags(list = []) {
   }
   return out;
 }
+
+/** Stable on-device id for a video: "youtube-dQw4w9WgXcQ", "twitch-channel-nasa". */
+export function videoKey(v) {
+  return `${v.platform}-${String(v.video_id).replace(/[^A-Za-z0-9_-]/g, '-')}`;
+}

@@ -1,19 +1,28 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PlatformDot } from './icons.jsx';
 import { platformLabel } from '../lib/platforms.js';
 
-/** Thumbnail with a minimal typographic placeholder (TikTok rows often have none). */
-export default function Thumb({ video, className = '', showPlaceholderText = false }) {
-  const [broken, setBroken] = useState(false);
-  if (video.thumbnail_url && !broken) {
+const YT_HQ = /\/hqdefault\.jpg$/;
+
+/**
+ * Thumbnail with graceful fallbacks.
+ * hiRes: for YouTube, try the 640px still first (sharper full-screen posters), then the 480px one.
+ */
+export default function Thumb({ video, className = '', showPlaceholderText = false, hiRes = false }) {
+  const base = video.thumbnail_url;
+  const first = hiRes && base && YT_HQ.test(base) ? base.replace(YT_HQ, '/sddefault.jpg') : base;
+  const [src, setSrc] = useState(first);
+  useEffect(() => setSrc(first), [first]);
+
+  if (src) {
     return (
       <img
-        src={video.thumbnail_url}
+        src={src}
         alt=""
-        loading="lazy"
+        loading={hiRes ? 'eager' : 'lazy'}
         decoding="async"
         draggable={false}
-        onError={() => setBroken(true)}
+        onError={() => setSrc(src !== base ? base : null)}
         className={`object-cover ${className}`}
       />
     );

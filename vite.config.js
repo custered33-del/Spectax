@@ -19,10 +19,21 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'manifest.json', 'icons/*.png'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,json}'],
+        globIgnores: ['**/catalog.json'], // refreshed every few hours → network-first below
         navigateFallback: `${base}index.html`,
         // Never hijack Supabase auth / OAuth callbacks.
         navigateFallbackDenylist: [/\/auth\/v1/, /\/rest\/v1/, /\/functions\/v1/],
         runtimeCaching: [
+          {
+            // The live catalog: always try for the newest build, fall back offline
+            urlPattern: ({ url }) => url.pathname.endsWith('/catalog.json'),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'spectax-catalog',
+              networkTimeoutSeconds: 4,
+              cacheableResponse: { statuses: [200] },
+            },
+          },
           {
             // Video thumbnails (YouTube, Twitch, TikTok CDNs)
             urlPattern: ({ url }) =>
@@ -32,7 +43,7 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'spectax-thumbnails',
-              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              expiration: { maxEntries: 800, maxAgeSeconds: 60 * 60 * 24 * 14 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

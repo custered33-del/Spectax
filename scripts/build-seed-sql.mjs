@@ -6,11 +6,11 @@ const q = (v) => (v == null ? 'null' : `'${String(v).replace(/'/g, "''")}'`);
 const arr = (a) => `array[${a.map(q).join(', ')}]::text[]`;
 
 const rows = STARTER_VIDEOS.map((v, i) =>
-  `  (${[q(v.platform), q(v.format), q(v.video_id), q(v.embed_url), q(v.source_url), q(v.title), q(v.creator), q(v.thumbnail_url), arr(v.tags), v.score, `now() - interval '${i} hours'`].join(', ')})`,
+  `  (${[q(v.platform), q(v.format), q(v.video_id), q(v.embed_url), q(v.source_url), q(v.title), q(v.creator), q(v.thumbnail_url), arr(v.tags), v.score, `now() - interval '45 days' - interval '${i} hours'`].join(', ')})`,
 ).join(',\n');
 
 const sql = `-- ════════════════════════════════════════════════════════════════════
---  SPECTAX — starter dataset (15 mixed short + long-form videos)
+--  SPECTAX — starter dataset (small fallback; the live catalog syncs in automatically)
 --  Run after schema.sql. Re-runnable (skips rows that already exist).
 --  Generated from src/lib/seed.js by scripts/build-seed-sql.mjs
 -- ════════════════════════════════════════════════════════════════════

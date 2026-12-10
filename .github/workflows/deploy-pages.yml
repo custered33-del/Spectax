@@ -1,12 +1,14 @@
 # Builds Spectax and publishes it to GitHub Pages → https://<user>.github.io/<repo>/
+# Every 3 hours it also re-scrapes the channel list (scripts/sources.mjs) so the
+# feeds stay full of fresh, real YouTube Shorts and long-form videos.
 # One-time: repo Settings → Pages → Source: "GitHub Actions".
-# Optional: add repo *variables* VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
-# (Settings → Secrets and variables → Actions → Variables) to leave Demo Mode.
 name: Deploy to GitHub Pages
 
 on:
   push:
     branches: [main, claude/blissful-ride-24opx5]
+  schedule:
+    - cron: '17 */3 * * *' # fresh catalog every 3 hours
   workflow_dispatch:
 
 permissions:
@@ -29,6 +31,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Scrape the live catalog (YouTube Shorts + long-form + Twitch)
+        id: ingest
+        continue-on-error: true
+        run: node scripts/ingest.mjs public/catalog.json
+      - name: Keep the previous catalog if scraping failed
+        if: steps.ingest.outcome != 'success'
+        run: |
+          curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/catalog.json" \
+            -o public/catalog.json || echo "::warning::no previous catalog; shipping the starter set only"
       - name: Build
         run: npm run build
         env:

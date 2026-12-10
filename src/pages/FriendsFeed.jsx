@@ -76,11 +76,15 @@ export default function FriendsFeed() {
       ) : (
         ready && (
           <div className="px-8 pt-14 pb-6 text-center">
-            <p className="text-base font-semibold">{friends.length ? 'Quiet in here' : 'Find your Friends'}</p>
+            <p className="text-base font-semibold">
+              {api.mode === 'local' ? 'Friends need an account' : friends.length ? 'Quiet in here' : 'Find your Friends'}
+            </p>
             <p className="mx-auto mt-2 max-w-64 text-sm leading-relaxed text-dim">
-              {friends.length
-                ? 'When your Friends Iss (=) a video, it shows up here.'
-                : 'Secore someone and when they Secore you back, you’re Friends. Their Iss (=) reposts land here and nudge your For You.'}
+              {api.mode === 'local'
+                ? 'You’re watching as a guest on this device. Friends, Iss feeds and sync switch on with Spectax accounts.'
+                : friends.length
+                  ? 'When your Friends Iss (=) a video, it shows up here.'
+                  : 'Secore someone and when they Secore you back, you’re Friends. Their Iss (=) reposts land here and nudge your For You.'}
             </p>
           </div>
         )

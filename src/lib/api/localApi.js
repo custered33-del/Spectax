@@ -1,12 +1,19 @@
 /**
  * On-device backend (localStorage) — identical interface to supabaseApi.js.
- * Powers Demo Mode (no Supabase keys yet) and the offline Guest fallback,
- * seeded with the 15 starter videos plus a few demo Spectax users.
+ * Used for Guests when no Supabase project is connected (or it can't be reached).
+ *
+ * Videos = starter set + the live catalog (catalog.json, refreshed every few hours)
+ *        + anything you added by link. Ids are stable ("youtube-<id>"), so your
+ *        Plus / Save / Iss survive catalog refreshes; any video you interact with
+ *        is kept on-device even after it rotates out of the catalog.
  */
-import { STARTER_VIDEOS, DEMO_USERS, DEMO_REPOSTS, DEMO_COMMENTS } from '../seed.js';
+import { STARTER_VIDEOS, RECLASSIFY_AS_LONG } from '../seed.js';
 import { WEIGHTS, buildAffinity } from '../ranking.js';
+import { videoKey } from '../platforms.js';
+import { loadCatalog } from '../catalog.js';
 
-const KEY = 'spectax:db:v1';
+const KEY = 'spectax:db:v2';
+const V1_KEY = 'spectax:db:v1';
 const HOUR = 36e5;
 
 const uid = (p) => `${p}-${Math.random().toString(36).slice(2, 10)}`;
@@ -14,41 +21,34 @@ const iso = (msAgo = 0) => new Date(Date.now() - msAgo).toISOString();
 const clone = (x) => structuredClone(x);
 
 let db = null;
+let catalog = new Map(); // id → row (starter + catalog.json), in memory only
 
-function seed() {
-  const videos = STARTER_VIDEOS.map((v, i) => ({
-    ...v,
-    id: `seed-${String(i + 1).padStart(2, '0')}`,
-    comment_count: 0,
-    added_by: null,
-    created_at: iso(i * HOUR),
-  }));
-  const byVid = Object.fromEntries(videos.map((v) => [v.video_id, v.id]));
+const empty = () => ({ version: 2, nextCommentId: 1, profiles: [], videos: [], interactions: [], secores: [], reposts: [], comments: [] });
 
-  const profiles = DEMO_USERS.map((u, i) => ({ ...u, bio: null, is_guest: false, created_at: iso((i + 3) * 24 * HOUR) }));
-  const secores = [
-    // maya ↔ leo are friends; juno follows maya; kai follows the Blender creator
-    { follower_id: 'demo-maya', target_user_id: 'demo-leo', creator_key: null, created_at: iso(48 * HOUR) },
-    { follower_id: 'demo-leo', target_user_id: 'demo-maya', creator_key: null, created_at: iso(47 * HOUR) },
-    { follower_id: 'demo-juno', target_user_id: 'demo-maya', creator_key: null, created_at: iso(40 * HOUR) },
-    { follower_id: 'demo-kai', target_user_id: null, creator_key: 'blender', created_at: iso(30 * HOUR) },
-  ];
-  const reposts = [];
-  for (const [user_id, list] of Object.entries(DEMO_REPOSTS)) {
-    list.forEach((vid, i) => {
-      if (byVid[vid]) reposts.push({ user_id, video_id: byVid[vid], caption: null, created_at: iso((i + 1) * 5 * HOUR) });
-    });
-  }
-  const comments = DEMO_COMMENTS.filter(([, vid]) => byVid[vid]).map(([user_id, vid, body], i) => ({
-    id: i + 1,
-    user_id,
-    video_id: byVid[vid],
-    body,
-    created_at: iso((i + 1) * 3 * HOUR),
-  }));
-  for (const c of comments) videos.find((v) => v.id === c.video_id).comment_count++;
+/** v1 (Demo Mode) → v2: keep your profile + activity, drop demo users, move to stable ids. */
+function migrateV1(old) {
+  const d = empty();
+  const isDemo = (id) => typeof id === 'string' && id.startsWith('demo-');
+  const idMap = new Map((old.videos || []).map((v) => [v.id, videoKey(v)]));
+  const remap = (r) => ({ ...r, video_id: idMap.get(r.video_id) || r.video_id });
 
-  return { version: 1, nextCommentId: comments.length + 1, profiles, videos, interactions: [], secores, reposts, comments };
+  d.profiles = (old.profiles || []).filter((p) => !isDemo(p.id));
+  d.interactions = (old.interactions || []).filter((r) => !isDemo(r.user_id)).map(remap);
+  d.reposts = (old.reposts || []).filter((r) => !isDemo(r.user_id)).map(remap);
+  d.comments = (old.comments || []).filter((r) => !isDemo(r.user_id)).map(remap);
+  d.secores = (old.secores || []).filter((s) => !isDemo(s.follower_id) && !isDemo(s.target_user_id));
+  d.nextCommentId = Math.max(1, ...d.comments.map((c) => c.id + 1));
+
+  const used = new Set([...d.interactions, ...d.reposts, ...d.comments].map((r) => r.video_id));
+  d.videos = (old.videos || [])
+    .map((v) => ({
+      ...v,
+      id: idMap.get(v.id),
+      format: v.platform === 'youtube' && RECLASSIFY_AS_LONG.has(v.video_id) ? 'long' : v.format,
+      comment_count: d.comments.filter((c) => c.video_id === idMap.get(v.id)).length,
+    }))
+    .filter((v) => v.added_by || used.has(v.id));
+  return d;
 }
 
 function getDb() {
@@ -58,9 +58,20 @@ function getDb() {
   } catch {
     db = null;
   }
-  if (!db?.version) {
-    db = seed();
+  if (db?.version !== 2) {
+    let old = null;
+    try {
+      old = JSON.parse(localStorage.getItem(V1_KEY) || 'null');
+    } catch {
+      /* unreadable → start fresh */
+    }
+    db = old?.version === 1 ? migrateV1(old) : empty();
     save();
+    try {
+      localStorage.removeItem(V1_KEY);
+    } catch {
+      /* noop */
+    }
   }
   return db;
 }
@@ -73,13 +84,50 @@ function save() {
   }
 }
 
-const profileById = (id) => getDb().profiles.find((p) => p.id === id) || null;
-const bumpScore = (videoId, delta) => {
-  const v = getDb().videos.find((x) => x.id === videoId);
-  if (v) v.score = Math.max(0, (v.score || 0) + delta);
-};
+function starterRows() {
+  return STARTER_VIDEOS.map((v, i) => ({
+    ...v,
+    id: videoKey(v),
+    comment_count: 0,
+    added_by: null,
+    views: 0,
+    created_at: iso((24 * 45 + i) * HOUR), // older than the live catalog
+  }));
+}
 
-/** Creates (or returns) the on-device user and wires the demo social graph around them. */
+async function ensureCatalog() {
+  if (catalog.size) return catalog;
+  const { videos } = await loadCatalog();
+  const rows = [
+    ...starterRows(),
+    ...videos.map((v) => ({
+      ...v,
+      id: videoKey(v),
+      comment_count: 0,
+      added_by: null,
+      created_at: v.created_at || iso(),
+    })),
+  ];
+  catalog = new Map(rows.map((r) => [r.id, r]));
+  return catalog;
+}
+
+const findVideo = (id) => getDb().videos.find((v) => v.id === id) || catalog.get(id) || null;
+
+/** Copies a catalog video on-device so it (and its score / comments) outlive catalog rotation. */
+function pin(id) {
+  const d = getDb();
+  let v = d.videos.find((x) => x.id === id);
+  if (!v && catalog.has(id)) {
+    v = clone(catalog.get(id));
+    d.videos.push(v);
+  }
+  return v || null;
+}
+
+const profileById = (id) => getDb().profiles.find((p) => p.id === id) || null;
+
+/** Creates (or returns) the on-device user. */
 export function ensureLocalUser({ id, username } = {}) {
   const d = getDb();
   let me = id && profileById(id);
@@ -89,18 +137,14 @@ export function ensureLocalUser({ id, username } = {}) {
   while (d.profiles.some((p) => p.username === name)) name = `${base}_${Math.random().toString(36).slice(2, 6)}`;
   me = { id: id || uid('local'), username: name, display_name: username || 'Guest', avatar_url: null, bio: null, is_guest: !username, created_at: iso() };
   d.profiles.push(me);
-  // Maya is already your Friend (mutual Secore); Leo Secores you — Secore back to become Friends.
-  d.secores.push(
-    { follower_id: me.id, target_user_id: 'demo-maya', creator_key: null, created_at: iso(HOUR) },
-    { follower_id: 'demo-maya', target_user_id: me.id, creator_key: null, created_at: iso(HOUR) },
-    { follower_id: 'demo-leo', target_user_id: me.id, creator_key: null, created_at: iso(2 * HOUR) },
-  );
   save();
   return clone(me);
 }
 
+/** Clears your on-device activity (Plus / Save / Iss / history) but keeps your profile. */
 export function resetLocalDb() {
-  db = seed();
+  const d = getDb();
+  db = { ...empty(), profiles: d.profiles };
   save();
 }
 
@@ -109,12 +153,16 @@ const delay = (v) => Promise.resolve(clone(v));
 export const localApi = {
   mode: 'local',
 
-  loadVideos() {
-    return delay([...getDb().videos].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+  async loadVideos() {
+    await ensureCatalog();
+    const merged = new Map(catalog);
+    for (const v of getDb().videos) merged.set(v.id, v);
+    return clone([...merged.values()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
   },
 
-  getVideo(id) {
-    return delay(getDb().videos.find((v) => v.id === id) || null);
+  async getVideo(id) {
+    await ensureCatalog();
+    return clone(findVideo(id));
   },
 
   async loadMine(userId) {
@@ -128,8 +176,9 @@ export const localApi = {
   },
 
   async loadAffinity(userId) {
+    await ensureCatalog();
     const d = getDb();
-    const byId = new Map(d.videos.map((v) => [v.id, v]));
+    const byId = new Map([...catalog, ...d.videos.map((v) => [v.id, v])]);
     return buildAffinity(d.interactions.filter((i) => i.user_id === userId), byId);
   },
 
@@ -143,12 +192,11 @@ export const localApi = {
 
   async loadFriends(userId) {
     const s = getDb().secores;
-    const out = s.filter((r) => r.follower_id === userId && r.target_user_id);
-    return out
+    return s
+      .filter((r) => r.follower_id === userId && r.target_user_id)
       .map((a) => {
         const b = s.find((r) => r.follower_id === a.target_user_id && r.target_user_id === userId);
-        if (!b) return null;
-        const p = profileById(a.target_user_id);
+        const p = b && profileById(a.target_user_id);
         return p && { ...clone(p), since: a.created_at > b.created_at ? a.created_at : b.created_at };
       })
       .filter(Boolean);
@@ -167,12 +215,13 @@ export const localApi = {
   async setInteraction(userId, videoId, type, on) {
     const d = getDb();
     const idx = d.interactions.findIndex((r) => r.user_id === userId && r.video_id === videoId && r.type === type);
+    const v = pin(videoId);
     if (on && idx === -1) {
       d.interactions.push({ user_id: userId, video_id: videoId, type, weight: WEIGHTS[type], created_at: iso() });
-      bumpScore(videoId, WEIGHTS[type]);
+      if (v) v.score = Math.max(0, (v.score || 0) + WEIGHTS[type]);
     } else if (!on && idx !== -1) {
       d.interactions.splice(idx, 1);
-      bumpScore(videoId, -WEIGHTS[type]);
+      if (v) v.score = Math.max(0, (v.score || 0) - WEIGHTS[type]);
     }
     save();
   },
@@ -203,11 +252,12 @@ export const localApi = {
   },
 
   async addVideo(userId, meta) {
-    const d = getDb();
-    const existing = d.videos.find((v) => v.platform === meta.platform && v.video_id === meta.video_id);
+    await ensureCatalog();
+    const id = videoKey(meta);
+    const existing = findVideo(id);
     if (existing) return { video: clone(existing), existed: true };
     const video = {
-      id: uid('v'),
+      id,
       platform: meta.platform,
       format: meta.format,
       video_id: meta.video_id,
@@ -218,11 +268,12 @@ export const localApi = {
       thumbnail_url: meta.thumbnail_url ?? null,
       tags: meta.tags ?? [],
       score: 0,
+      views: 0,
       comment_count: 0,
       added_by: userId,
       created_at: iso(),
     };
-    d.videos.push(video);
+    getDb().videos.push(video);
     save();
     return { video: clone(video), existed: false };
   },
@@ -240,7 +291,7 @@ export const localApi = {
     const d = getDb();
     const c = { id: d.nextCommentId++, user_id: userId, video_id: videoId, body: body.trim(), created_at: iso() };
     d.comments.push(c);
-    const v = d.videos.find((x) => x.id === videoId);
+    const v = pin(videoId);
     if (v) v.comment_count = (v.comment_count || 0) + 1;
     save();
     return clone({ ...c, user: profileById(userId) });
@@ -277,12 +328,12 @@ export const localApi = {
   },
 
   async getUserReposts(userId) {
-    const d = getDb();
+    await ensureCatalog();
     return clone(
-      d.reposts
-        .filter((r) => r.user_id === userId)
+      getDb()
+        .reposts.filter((r) => r.user_id === userId)
         .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-        .map((r) => ({ created_at: r.created_at, caption: r.caption, video: d.videos.find((v) => v.id === r.video_id) }))
+        .map((r) => ({ created_at: r.created_at, caption: r.caption, video: findVideo(r.video_id) }))
         .filter((r) => r.video),
     );
   },
@@ -305,9 +356,7 @@ export const localApi = {
     const t = q.trim().toLowerCase();
     if (!t) return [];
     return clone(
-      getDb().profiles.filter(
-        (p) => p.username.includes(t) || (p.display_name || '').toLowerCase().includes(t),
-      ),
+      getDb().profiles.filter((p) => p.username.includes(t) || (p.display_name || '').toLowerCase().includes(t)),
     );
   },
 

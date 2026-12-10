@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
-import { useUI } from '../context/UIContext.jsx';
 import VideoPlayer from '../components/player/VideoPlayer.jsx';
+import { compact, timeAgo } from '../lib/format.js';
 import { ActionBar } from '../components/ActionButtons.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
 import Avatar from '../components/Avatar.jsx';
@@ -17,7 +17,6 @@ export default function WatchPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { ready, videosById, fetchVideo, trackView, buildFeed, friendRepostMap, affinity } = useSpectax();
-  const { muted } = useUI();
   const [missing, setMissing] = useState(false);
   const [playing, setPlaying] = useState(null);
   const video = videosById.get(id);
@@ -80,7 +79,7 @@ export default function WatchPage() {
       <div className={isShort ? 'flex justify-center bg-black' : 'bg-black'}>
         <div className={`relative overflow-hidden bg-black ${isShort ? 'aspect-[9/16] h-[70dvh] max-w-full' : 'aspect-video w-full'}`}>
           {video ? (
-            <VideoPlayer video={video} active muted={muted} variant="full" onPlayState={setPlaying} />
+            <VideoPlayer video={video} active muted={false} variant="full" onPlayState={setPlaying} />
           ) : (
             <div className="absolute inset-0 animate-pulse bg-surface" />
           )}
@@ -91,6 +90,11 @@ export default function WatchPage() {
         <div className="space-y-5 px-4 pt-4 pb-10">
           <div className="space-y-2">
             <h1 className="text-[17px] font-semibold leading-snug">{video.title || 'Untitled'}</h1>
+            {video.views > 0 && (
+              <p className="text-xs text-dim">
+                {compact(video.views)} views · {timeAgo(video.created_at)} ago
+              </p>
+            )}
             <RepostedTag users={friendRepostMap.get(video.id)} />
           </div>
 

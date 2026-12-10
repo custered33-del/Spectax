@@ -84,9 +84,11 @@ function Shell() {
 
   return (
     <Frame>
-      <main className="h-full">
+      {/* Scroll stays mounted on every tab (hidden + paused) so its player, sound permission and place survive */}
+      <ScrollFeed visible={location.pathname === '/'} />
+      <main className={location.pathname === "/" ? "hidden" : "h-full"}>
         <Routes>
-          <Route path="/" element={<ScrollFeed />} />
+          <Route path="/" element={null} />
           <Route path="/explore" element={<ExploreGrid />} />
           <Route path="/friends" element={<FriendsFeed />} />
           <Route path="/watch/:id" element={<WatchPage />} />

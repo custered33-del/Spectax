@@ -402,7 +402,7 @@ function SettingsSheet({ open, onClose }) {
         <div className="space-y-1 rounded-2xl bg-surface-2 px-4 py-3 text-xs text-dim hairline">
           <p>
             <span className="text-white">Mode · </span>
-            {auth.mode === 'supabase' ? 'Synced with Supabase' : 'On-device (Demo Mode)'}
+            {auth.mode === 'supabase' ? 'Synced to your account' : 'Saved on this device'}
           </p>
           {auth.user?.email && (
             <p>
@@ -421,13 +421,13 @@ function SettingsSheet({ open, onClose }) {
             <button
               type="button"
               onClick={() => {
-                if (!window.confirm('Reset all on-device Spectax data?')) return;
+                if (!window.confirm('Clear your Plus, Saves, Iss and watch history on this device?')) return;
                 resetLocalDb();
-                auth.signOut();
+                window.location.reload();
               }}
               className="h-11 w-full rounded-full text-sm font-medium text-white/70 hairline"
             >
-              Reset demo data
+              Clear history & likes
             </button>
           )}
           <button

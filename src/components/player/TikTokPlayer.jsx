@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 const ORIGIN = 'https://www.tiktok.com';
 
 const FEED_PARAMS = {
-  autoplay: 1, loop: 1, controls: 0, progress_bar: 0, play_button: 0, volume_control: 0,
+  autoplay: 1, loop: 1, controls: 0, progress_bar: 0, play_button: 1, volume_control: 0,
   fullscreen_button: 0, timestamp: 0, music_info: 0, description: 0, rel: 0,
   native_context_menu: 0, closed_caption: 0,
 };

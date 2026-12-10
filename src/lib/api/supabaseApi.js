@@ -3,6 +3,7 @@
  * All writes are protected by the RLS policies in supabase/schema.sql.
  */
 import { supabase } from '../supabase.js';
+import { loadCatalog } from '../catalog.js';
 
 const PROFILE_COLS = 'id, username, display_name, avatar_url, bio, is_guest, created_at';
 
@@ -19,8 +20,28 @@ const okOrDuplicate = ({ data, error }) => {
 export const supabaseApi = {
   mode: 'supabase',
 
+  /**
+   * Pushes the latest catalog.json into the shared videos table (at most once per
+   * catalog build, for everyone: the server ignores builds it has already seen).
+   */
+  async syncCatalog() {
+    const { generated_at, videos } = await loadCatalog();
+    if (!generated_at || !videos.length) return 0;
+    const seen = ok(await supabase.rpc('catalog_version'));
+    if (seen && new Date(seen) >= new Date(generated_at)) return 0;
+    const rows = videos.map(({ platform, format, video_id, title, creator, tags, views, created_at }) => ({
+      platform, format, video_id, title, creator, tags, views, created_at,
+    }));
+    return ok(await supabase.rpc('sync_catalog', { generated_at, rows }));
+  },
+
   async loadVideos() {
-    return ok(await supabase.from('videos').select('*').order('created_at', { ascending: false }).limit(1000));
+    try {
+      await this.syncCatalog();
+    } catch (err) {
+      console.warn('Catalog sync skipped:', err.message);
+    }
+    return ok(await supabase.from('videos').select('*').order('created_at', { ascending: false }).limit(2500));
   },
 
   async getVideo(id) {

@@ -1,5 +1,5 @@
 /**
- * Starter dataset — 15 mixed short + long-form videos so Spectax works on first launch.
+ * Starter dataset — a small fallback so Spectax works even before the live catalog loads.
  * The same rows are inserted into Supabase by supabase/seed.sql.
  *
  * Twitch video_id encoding: "channel:<login>" | "video:<id>" | "clip:<slug>"
@@ -46,16 +46,11 @@ const tw = (video_id, title, creator, tags, score) => ({
 });
 
 export const STARTER_VIDEOS = [
-  // ── Short-form (Scroll view) ─────────────────────────────
+  // Short-form fallbacks. The live catalog (catalog.json) brings hundreds of real YouTube Shorts.
   tt('6718335390845095173', '@scout2015', 'Scramble up ur name & I’ll try to guess it 😍❤️ #petsoftiktok', ['pets', 'dogs', 'cute', 'comedy'], 940),
   tt('6768504823336815877', '@zachking', 'Harry Potter broomstick illusion ✨ #magic', ['magic', 'illusion', 'film', 'creative'], 1200),
-  yt('J---aiyznGQ', 'short', 'Keyboard Cat — the original', 'Charlie Schmidt', ['cats', 'pets', 'music', 'classic', 'comedy'], 610),
-  yt('jNQXAC9IVRw', 'short', 'Me at the zoo — the very first YouTube video', 'jawed', ['history', 'classic', 'animals'], 820),
-  yt('_OBlgSz8sSM', 'short', 'Charlie bit my finger — again!', 'HDCYT', ['comedy', 'family', 'classic'], 700),
-  yt('txqiwrbYGrs', 'short', 'David After Dentist', 'booba1234', ['comedy', 'family', 'classic'], 430),
-  yt('SkVqJ1SGeL0', 'short', 'Caminandes 3: Llamigos', 'Blender', ['animation', 'animals', 'comedy', 'blender'], 380),
 
-  // ── Long-form (Grid view) ────────────────────────────────
+  // Long-form (Grid view)
   yt('aqz-KE-bpKQ', 'long', 'Big Buck Bunny 60fps 4K — Official Blender Foundation Short Film', 'Blender', ['animation', 'film', 'animals', 'blender'], 1500),
   yt('eRsGyueVLvQ', 'long', 'Sintel — Open Movie by the Blender Foundation', 'Blender', ['animation', 'film', 'fantasy', 'blender'], 900),
   yt('R6MlUcmOul8', 'long', 'Tears of Steel — Blender VFX Open Movie', 'Blender', ['scifi', 'film', 'vfx', 'blender'], 520),
@@ -66,26 +61,5 @@ export const STARTER_VIDEOS = [
   tw('channel:nasa', 'NASA — live from space', 'nasa', ['space', 'science', 'live'], 650),
 ];
 
-/** Local Demo Mode only: a few Spectax users so Friends / Iss can be felt instantly. */
-export const DEMO_USERS = [
-  { id: 'demo-maya', username: 'maya', display_name: 'Maya', avatar_url: null },
-  { id: 'demo-leo', username: 'leo', display_name: 'Leo', avatar_url: null },
-  { id: 'demo-juno', username: 'juno', display_name: 'Juno', avatar_url: null },
-  { id: 'demo-kai', username: 'kai', display_name: 'Kai', avatar_url: null },
-];
-
-// Which seed videos (by video_id) each demo user has reposted (=).
-export const DEMO_REPOSTS = {
-  'demo-maya': ['6718335390845095173', 'aircAruvnKk', 'LXb3EKWsInQ'],
-  'demo-leo': ['6768504823336815877', 'aqz-KE-bpKQ'],
-  'demo-juno': ['J---aiyznGQ', 'channel:monstercat'],
-  'demo-kai': ['channel:nasa', 'SkVqJ1SGeL0'],
-};
-
-export const DEMO_COMMENTS = [
-  ['demo-maya', '6718335390845095173', 'the head tilt at the end 😭'],
-  ['demo-leo', '6718335390845095173', 'guessed mine first try, suspicious'],
-  ['demo-kai', 'aircAruvnKk', 'best explanation of backprop on the internet'],
-  ['demo-juno', 'dQw4w9WgXcQ', 'you know the rules, and so do I'],
-  ['demo-maya', 'aqz-KE-bpKQ', 'Blender open movies hold up so well'],
-];
+/** Horizontal classics that v1 wrongly filed as Shorts — reclassified when migrating old on-device data. */
+export const RECLASSIFY_AS_LONG = new Set(['J---aiyznGQ', 'jNQXAC9IVRw', '_OBlgSz8sSM', 'txqiwrbYGrs', 'SkVqJ1SGeL0']);

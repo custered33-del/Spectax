@@ -5,7 +5,7 @@ import { ensureLocalUser } from '../lib/api/localApi.js';
 /**
  * Auth modes
  *  • supabase — email/password, Google, or Guest (Supabase anonymous sign-in)
- *  • local    — Demo Mode (no keys yet) or Guest fallback when anonymous
+ *  • local    — on-device Guest (no Supabase project yet, or anonymous
  *               sign-ins are disabled; everything lives on this device.
  */
 const AuthContext = createContext(null);
@@ -110,7 +110,7 @@ export function AuthProvider({ children }) {
         const { error } = await supabase.auth.signInAnonymously();
         if (error) {
           enterLocal({
-            notice: 'Guest Mode is on-device only. Enable Anonymous Sign-Ins in Supabase to sync guests.',
+            notice: 'Couldn’t reach Spectax accounts, so you’re watching on this device for now.',
           });
         }
       },

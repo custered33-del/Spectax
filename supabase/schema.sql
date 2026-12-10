@@ -22,6 +22,9 @@ drop function if exists public.interactions_bump_score() cascade;
 drop function if exists public.reposts_sync_interaction() cascade;
 drop function if exists public.comments_bump_count() cascade;
 drop function if exists public.get_affinity() cascade;
+drop function if exists public.catalog_version() cascade;
+drop function if exists public.sync_catalog(timestamptz, jsonb) cascade;
+drop table if exists public.app_meta cascade;
 
 -- ════════════════════════════════════════════════════════════════════
 --  TABLES
@@ -51,7 +54,8 @@ create table public.videos (
   creator_key    text generated always as (lower(regexp_replace(btrim(creator), '^@', ''))) stored,
   thumbnail_url  text,
   tags           text[] not null default '{}',
-  score          double precision not null default 0,   -- global popularity (sum of interaction weights)
+  score          double precision not null default 0,   -- global popularity (catalog base + interaction weights)
+  views          bigint not null default 0,             -- platform view count at last catalog sync
   comment_count  integer not null default 0,
   added_by       uuid references public.profiles (id) on delete set null,
   created_at     timestamptz not null default now(),
@@ -61,6 +65,13 @@ create index videos_format_score_idx on public.videos (format, score desc);
 create index videos_created_idx      on public.videos (created_at desc);
 create index videos_creator_key_idx  on public.videos (creator_key);
 create index videos_tags_gin         on public.videos using gin (tags);
+
+-- app_meta: small key/value state (e.g. which catalog build is already synced)
+create table public.app_meta (
+  key         text primary key,
+  value       text not null,
+  updated_at  timestamptz not null default now()
+);
 
 -- interactions: the algorithm's training signal (private to each user)
 --   view (>5s) = +1 · plus (+) = +3 · save (×) = +4 · iss (=) = +5
@@ -197,7 +208,9 @@ language plpgsql
 set search_path = ''
 as $$
 begin
-  if coalesce((select auth.jwt() ->> 'role'), '') in ('anon', 'authenticated') then
+  -- current_user is the API role for client requests, and the function owner inside
+  -- trusted security-definer code (sync_catalog) or the service role / SQL editor.
+  if current_user in ('anon', 'authenticated') then
     new.score := 0;
     new.comment_count := 0;
     new.added_by := (select auth.uid());
@@ -321,6 +334,86 @@ as $$
   group by v.creator_key;
 $$;
 
+-- Live catalog sync. GitHub Actions builds catalog.json (real YouTube Shorts +
+-- long-form + Twitch channels) every few hours; the first signed-in client to see
+-- a new build hands it to this function. Only well-formed YouTube / Twitch-channel
+-- rows are accepted; URLs and thumbnails are rebuilt here, never taken from the client.
+create function public.catalog_version()
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((select value::timestamptz from public.app_meta where key = 'catalog_generated_at'), '-infinity'::timestamptz);
+$$;
+
+create function public.sync_catalog(generated_at timestamptz, rows jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  n integer := 0;
+begin
+  if (select auth.uid()) is null then
+    raise exception 'sign in required';
+  end if;
+  if generated_at is null or generated_at > now() + interval '1 hour' then
+    raise exception 'invalid catalog timestamp';
+  end if;
+  if generated_at <= public.catalog_version() then
+    return 0;
+  end if;
+  if jsonb_typeof(rows) <> 'array' or jsonb_array_length(rows) > 5000 then
+    raise exception 'invalid catalog';
+  end if;
+
+  insert into public.videos (platform, format, video_id, embed_url, source_url, title, creator,
+                             thumbnail_url, tags, score, views, created_at)
+  select distinct on (r.platform, r.video_id)
+         r.platform,
+         case when r.platform = 'twitch' then 'long' else r.format end,
+         r.video_id,
+         case r.platform
+           when 'youtube' then 'https://www.youtube.com/embed/' || r.video_id
+           else 'https://player.twitch.tv/?channel=' || substr(r.video_id, 9)
+         end,
+         case
+           when r.platform = 'twitch' then 'https://www.twitch.tv/' || substr(r.video_id, 9)
+           when r.format = 'short'    then 'https://www.youtube.com/shorts/' || r.video_id
+           else                            'https://www.youtube.com/watch?v=' || r.video_id
+         end,
+         left(coalesce(r.title, ''), 300),
+         left(coalesce(r.creator, ''), 100),
+         case r.platform
+           when 'youtube' then 'https://i.ytimg.com/vi/' || r.video_id || '/hqdefault.jpg'
+           else 'https://static-cdn.jtvnw.net/previews-ttv/live_user_' || substr(r.video_id, 9) || '-640x360.jpg'
+         end,
+         coalesce((select array_agg(left(lower(t), 30)) from unnest(r.tags[1:10]) as t), '{}'),
+         least(5000, greatest(0, coalesce(r.views, 0)) / 2000.0),
+         greatest(0, coalesce(r.views, 0)),
+         least(coalesce(r.created_at, now()), now())
+  from jsonb_to_recordset(rows) as r(platform text, format text, video_id text, title text,
+                                     creator text, tags text[], views bigint, created_at timestamptz)
+  where r.format in ('short', 'long')
+    and ((r.platform = 'youtube' and r.video_id ~ '^[A-Za-z0-9_-]{11}$')
+      or (r.platform = 'twitch'  and r.video_id ~ '^channel:[a-z0-9_]{2,25}$'))
+  order by r.platform, r.video_id
+  on conflict (platform, video_id) do update
+    set views = greatest(public.videos.views, excluded.views),
+        title = case when public.videos.added_by is null then excluded.title else public.videos.title end;
+
+  get diagnostics n = row_count;
+
+  insert into public.app_meta (key, value, updated_at)
+  values ('catalog_generated_at', generated_at::text, now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+  return n;
+end;
+$$;
+
 -- ════════════════════════════════════════════════════════════════════
 --  ROW LEVEL SECURITY
 -- ════════════════════════════════════════════════════════════════════
@@ -330,6 +423,10 @@ alter table public.interactions enable row level security;
 alter table public.secores      enable row level security;
 alter table public.reposts_iss  enable row level security;
 alter table public.comments     enable row level security;
+alter table public.app_meta     enable row level security;
+
+-- app_meta: readable by everyone, written only by security-definer functions
+create policy "app_meta is public"        on public.app_meta for select to anon, authenticated using (true);
 
 -- profiles: public read, owner update (inserts come from the auth trigger)
 create policy "profiles are public"       on public.profiles for select to anon, authenticated using (true);
@@ -375,6 +472,10 @@ create policy "delete own comments"       on public.comments for delete to authe
 -- Table privileges (Supabase grants these by default; explicit for clarity)
 grant select on public.friends to anon, authenticated;
 grant execute on function public.get_affinity() to authenticated;
+revoke execute on function public.sync_catalog(timestamptz, jsonb) from public, anon;
+grant execute on function public.sync_catalog(timestamptz, jsonb) to authenticated;
+grant execute on function public.catalog_version() to anon, authenticated;
+revoke insert, update, delete on public.app_meta from anon, authenticated;
 revoke update on public.videos from anon, authenticated;
 revoke update on public.interactions, public.secores, public.reposts_iss, public.comments from anon, authenticated;
 

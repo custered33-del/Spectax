@@ -21,6 +21,11 @@ export default function ExploreGrid() {
   const [chip, setChip] = useState('foryou');
   const [query, setQuery] = useState('');
 
+  const shelf = useMemo(
+    () => (chip === 'foryou' && !query.trim() ? buildFeed({ format: 'short', limit: 12, seedOffset: 7 }).map((i) => i.video) : []),
+    [chip, query, buildFeed],
+  );
+
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q) {
@@ -39,7 +44,7 @@ export default function ExploreGrid() {
       case 'twitch':
         return rankTrending(videos.filter((v) => v.platform === 'twitch'), affinity).map((video) => ({ video }));
       case 'shorts':
-        return rankTrending(videos.filter((v) => v.format === 'short'), affinity).map((video) => ({ video }));
+        return rankTrending(videos.filter((v) => v.format === 'short'), affinity).slice(0, 150).map((video) => ({ video }));
       default:
         return [];
     }
@@ -98,11 +103,34 @@ export default function ExploreGrid() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
-          {items.map(({ video, repostedBy }) => (
-            <VideoCard key={video.id} video={video} repostedBy={repostedBy ?? friendRepostMap.get(video.id)} />
-          ))}
-        </div>
+        <>
+          {shelf.length > 0 && (
+            <section className="pt-4">
+              <h2 className="px-4 pb-2.5 text-[13px] font-semibold tracking-tight">Shorts for you</h2>
+              <div className="flex gap-2.5 overflow-x-auto px-3 no-scrollbar">
+                {shelf.map((video) => (
+                  <div key={video.id} className="w-[31%] shrink-0">
+                    <VideoCard video={video} variant="short" />
+                  </div>
+                ))}
+              </div>
+              <h2 className="px-4 pt-6 text-[13px] font-semibold tracking-tight">Watch</h2>
+            </section>
+          )}
+          {chip === 'shorts' && !query ? (
+            <div className="grid grid-cols-3 gap-2 p-3">
+              {items.map(({ video }) => (
+                <VideoCard key={video.id} video={video} variant="short" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+              {items.slice(0, 240).map(({ video, repostedBy }) => (
+                <VideoCard key={video.id} video={video} repostedBy={repostedBy ?? friendRepostMap.get(video.id)} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
