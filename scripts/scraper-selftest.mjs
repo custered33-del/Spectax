@@ -55,7 +55,7 @@ for (const [platform, id] of [
   const c = await step(`channel ${id}`, () => channel(platform, id));
   if (c.out) {
     const v = c.out.videos;
-    say(`channel ${platform} ${id}`, `${c.out.channel?.name} (${c.out.channel?.subscribers || 0} subs): ${v.length} videos (${count(v, 'short')} shorts, ${count(v, 'long')} long), ${c.out.related?.length || 0} related channels in ${c.ms} ms`);
+    say(`channel ${platform} ${id}`, `${c.out.channel?.name} (${c.out.channel?.subscribers || 0} subs): ${v.length} videos (${count(v, 'short')} shorts, ${count(v, 'long')} long), ${c.out.related?.length || 0} related channels in ${c.ms} ms${c.out.diag ? ` · fetches: ${c.out.diag}` : ''}`);
   } else warn(`channel ${platform} ${id}`, 'nothing found');
 }
 
@@ -91,7 +91,7 @@ if (API_URL) {
       const v = r.j.videos || [];
       longId = longId || v.find((x) => x.platform === 'youtube' && x.format === 'long')?.video_id;
       const line = `HTTP ${r.status}, CORS ${r.cors || 'missing'}: ${v.length} videos (${count(v, 'short')} shorts, ${count(v, 'long')} long, ${v.filter((x) => x.platform === 'tiktok').length} TikToks), ${(r.j.channels || r.j.related || []).length} channels, next: ${r.j.next ? 'yes' : 'no'} in ${r.ms} ms${r.status >= 400 ? ' · ' + r.text.slice(0, 160).replace(/\s+/g, ' ') : ''}`;
-      (r.status === 200 && v.length ? say : warn)(`live API ${label}`, line);
+      (r.status === 200 && v.length ? say : warn)(`live API ${label}`, line + (r.j.diag ? ` · fetches: ${r.j.diag}` : ''));
       if (label === 'search' && r.j.next) {
         const m = await ask({ op: 'more', token: r.j.next });
         say('live API more', `HTTP ${m.status}: ${(m.j.videos || []).length} more videos in ${m.ms} ms`);

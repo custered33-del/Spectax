@@ -189,11 +189,15 @@ async function rss(query, format) {
   }
 }
 
-async function page(path) {
+/** A YouTube page's data. `diag`, if given, collects one short line per fetch (for the CI log). */
+async function page(path, diag) {
   try {
-    const { ok, text } = await fetchText(`https://www.youtube.com${path}`);
-    return ok ? pageJson(text) : null;
-  } catch {
+    const { ok, status, text } = await fetchText(`https://www.youtube.com${path}`);
+    const data = ok ? pageJson(text) : null;
+    diag?.push(`${path.split('/').pop() || 'home'}: ${status}, ${Math.round(text.length / 1024)} KB, ${data ? 'data' : `no data (${(text.match(/<title[^>]*>([^<]{0,40})/) || [])[1] || 'no title'})`}`);
+    return data;
+  } catch (err) {
+    diag?.push(`${path.split('/').pop() || 'home'}: ${err?.name || 'error'}`);
     return null;
   }
 }
@@ -216,10 +220,11 @@ export async function youtubeChannel(idOrHandle) {
     }
   }
   if (!id) return null;
+  const diag = [];
   const [home, shortsTab, videosTab, rssShorts, rssLong] = await Promise.all([
-    page(`/channel/${id}`),
-    page(`/channel/${id}/shorts`),
-    page(`/channel/${id}/videos`),
+    page(`/channel/${id}`, diag),
+    page(`/channel/${id}/shorts`, diag),
+    page(`/channel/${id}/videos`, diag),
     rss(`playlist_id=${shortsPlaylist(id)}`, 'short'),
     rss(`playlist_id=${longPlaylist(id)}`, 'long'),
   ]);
@@ -238,6 +243,7 @@ export async function youtubeChannel(idOrHandle) {
     channel: meta || { platform: 'youtube', id, name, handle: null, avatar: null, subscribers: 0 },
     videos: [...rows.values()].filter((r) => r.creator),
     related: [...new Map(related.map((c) => [c.id, c])).values()].slice(0, 24),
+    diag: diag.join(" · "),
   };
 }
 
