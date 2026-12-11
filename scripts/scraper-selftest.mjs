@@ -82,7 +82,7 @@ if (n.out) say('channel by name "Veritasium"', `${n.out.channel?.id} · ${n.out.
 // Lives: YouTube streams on air, TikTok LIVEs (and whether a TikTok stream answers outside TikTok)
 const yl = await step('YouTube lives', () => liveNow(''));
 if (yl.out) (yl.out.lives.length ? say : warn)('YouTube lives', `${yl.out.lives.length} on air in ${yl.ms} ms: ${yl.out.lives.slice(0, 3).map((l) => `${l.creator} (${l.viewers} watching)`).join(' | ')}`);
-const tl = await step('TikTok lives', () => tiktokLive());
+const tl = await step('TikTok lives', () => tiktokLive().then(() => tiktokLive())); // two turns: every account's LIVE page
 if (tl.out) {
   say('TikTok lives', `${tl.out.lives.length} live from the account list in ${tl.ms} ms: ${tl.out.lives.map((l) => `${l.creator} (${l.viewers})`).join(', ') || 'none right now'}`);
   const first = tl.out.lives[0];

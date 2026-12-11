@@ -1,11 +1,13 @@
 # Spectax
 
-**TikTok, YouTube (Shorts and long-form) and Twitch in one ad-free For You feed.**
+**TikTok, YouTube (Shorts, long-form and Live), Twitch and X in one ad-free For You feed.**
 It's a mobile-first PWA built with React (Vite), Tailwind CSS v4 and Supabase (free tier).
 
 - **Scroll view:** full-screen snap feed of **real YouTube Shorts and TikToks** (over a thousand, refreshed every 3 hours). Plays with sound; tap to pause, double-tap to Plus. Tap the caption to open a drawer with the platform, creator, tags, a **Secore** button and *why you're seeing this*.
 - **Grid view (Explore):** a *Shorts for you* shelf, long-form YouTube, Twitch channels, VODs and clips, and Trending. Shorts and TikToks are always shown in their real 9:16 shape, and tapping one plays it full screen in the swipe feed, followed by the ones next to it. Tapping a normal video opens a distraction-free player with the same actions.
-- **Choose (Settings):** switch TikTok, YouTube Shorts, YouTube videos and Twitch on or off. What's off leaves the feeds, Explore and search (your Saved stays). With an account, the choice follows you to every device.
+- **Lives:** YouTube streams and TikTok LIVEs that are on air right now, in a *Live now* row and a **Live** tab in Explore (with Twitch channels). TikTok LIVEs play in Spectax's own player.
+- **X posts:** recent posts, pictures and videos from public X accounts (science, space, nature, sport, games), in a random order: a *From X* row and an **X** tab in Explore. Videos play right in the post.
+- **Choose (Settings):** switch TikTok, YouTube Shorts, YouTube videos, Twitch, Lives and X posts on or off. What's off leaves the feeds, Explore and search (your Saved stays). With an account, the choice follows you to every device.
 - **Learns what you like:** a new account starts with the most-watched videos. After a couple of Plus on one kind of thing (3D printing, planes, Sonic…) the feed leans that way, and Spectax searches YouTube and TikTok for more of it by itself.
 - **Spectax actions:** `+` **Plus** (like) · `×` **Save** (private) · `=` **Iss** (repost to your profile and Friends) · 💬 **Comments** (live) · **Secore** (follow a creator or a person).
 - **Friends:** when two people Secore each other they become Friends. Friends' Iss reposts nudge your For You feed and appear as *"Reposted (Iss) by @friend"*.
@@ -152,6 +154,12 @@ Run it locally with `npm run api` (port 8787), and start the app with `VITE_API_
 
 Every push also runs `scripts/scraper-selftest.mjs` in Actions. It tests the scraper against the real sites, then asks the live Worker the way the app does, so the log shows whether search, channels and related still work.
 
+### Lives and X posts
+
+- `?op=live` lists YouTube streams on air now (YouTube's own search with its *Live* filter, several subjects, most watched first). `&q=…` asks about one subject.
+- `?op=live&platform=tiktok` lists TikTok LIVEs on air now. TikTok has no public list of who's live, so it checks a fixed list of accounts that often go live (`TIKTOK_LIVE_ACCOUNTS` in `server/scraper.mjs`): their LIVE page gives the room, TikTok's public `check_alive` and `room/info` say whether it's on and give the stream (FLV, played with `mpegts.js`; HLS with `hls.js` or Safari's own player). Lives are cached for 3 minutes.
+- `?op=x` gives recent posts from a few of the X accounts in `src/lib/xposts.js`, read from X's public embed timelines (what embedded profiles show on other sites). X lets each server ask only a few times, so this is cached for 20 minutes, and [`scripts/ingest-x.mjs`](scripts/ingest-x.mjs) also collects posts every 3 hours into `x.json` (kept from run to run, up to 300, at most 45 days old). The app merges both. Sensitive posts and replies are left out.
+
 **Add sources:** in `sources.mjs`, add `['Name', '@handle', ['tags']]` (or a `UC…` channel id) for YouTube, or `['username', ['tags']]` for TikTok, and push. Each run prints one line per source in the Actions log, so a wrong handle shows up as a warning.
 
 ---
@@ -172,7 +180,8 @@ Accounts are part of the Cloudflare Worker (`server/accounts.mjs`), stored in a 
 `.github/workflows/apps.yml` builds both whenever `apps/` changes (or on *Run workflow*) and puts them on the **apps** release. The site then serves the TV app at `<site>/tv.apk`.
 
 - **TV (`apps/android-tv`, Java, no extra libraries):** a launcher app for Android TV, Google TV and Fire TV (it also runs on phones and tablets). It opens the live site full screen with sound allowed and adds `SpectaxTV` to the user agent, so the site skips the install screen and uses its TV layout. **To install:** on the TV get the free *Downloader* app, open it, type `custered33-del.github.io/Spectax/tv.apk` and allow it to install apps.
-- **Remote:** ▲/▼ change the video, OK pauses or turns the sound on, ◀ opens the menu, ▶ goes to Plus / Save / Iss. Everywhere else the arrows move a focus ring to the nearest button or video, and Back closes a sheet or goes back (on the home screen it leaves the app). `?tv=1` turns the TV layout on in any browser (`?tv=0` off).
+- **Remote:** ▲/▼ (or Channel +/−) change the video, OK pauses or turns the sound on, ◀ opens the menu, ▶ goes to Plus / Save / Iss. Everywhere else the arrows move a focus ring to the nearest button or video, and Back closes a sheet or goes back (on the home screen it leaves the app). In a long video ◀/▶ skip 10 seconds; Play/Pause, Rewind and Fast-forward work too. The app hands every key to the page itself, so a video frame can never swallow the remote, and holding an arrow moves at a steady pace. `?tv=1` turns the TV layout on in any browser (`?tv=0` off).
+- **Light on TVs:** TV boxes have slow processors, so the TV layout drops blur, glow and moving backgrounds, keeps only the video on screen and its neighbours in the feed, and jumps between videos instead of animating. If the TV's Android System WebView is very old, the app says to update it.
 - **Windows (`apps/windows`, Electron):** an installer, `Spectax-Setup.exe`, from the apps release (*Settings → Spectax on your TV and computer → Download*). It isn't code-signed, so Windows SmartScreen asks once: *More info → Run anyway*. F11 toggles full screen.
 - **Signing the TV app:** without secrets each build gets its own debug key, so a newer build only installs after removing the old one. The app just opens the live site, so it rarely needs updating. For updates in place, add the repo secrets `ANDROID_KEYSTORE_B64` (base64 of a `.jks` with key alias `spectax`) and `ANDROID_KEYSTORE_PASSWORD`.
 

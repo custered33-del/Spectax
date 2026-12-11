@@ -341,11 +341,20 @@ export async function liveNow(q) {
 // TikTok's list of who's live needs a signed request, which Spectax doesn't forge.
 // Instead: the public live pages of accounts that often go live (news channels,
 // streamers, sport), then TikTok's public "is this room still on" and room info.
+// Accounts that go LIVE on TikTok (news, sport, games, big creators). TikTok has no
+// public list of who's live, so each call reads the LIVE pages of a slice of these
+// (in turns) and remembers their rooms; one check_alive call covers all of them.
 export const TIKTOK_LIVE_ACCOUNTS = [
-  'aljazeeraenglish', 'skynews', 'euronews', 'abcnews', 'nbcnews', 'cbsnews', 'dwnews', 'france24_english', 'trtworld', 'bbcnews',
-  'cnn', 'foxnews', 'dailymail', 'tiktok', 'tiktoklive_us', 'nba', 'espn', 'ishowspeed', 'kaicenat', 'jynxzi',
-  'adinross', 'ninja', 'valkyrae', 'ibai', 'loud_coringa', 'zachking', 'mrbeast', 'gordonramsayofficial', 'nasa', 'natgeo',
+  'aljazeeraenglish', 'skynews', 'gbnews', 'abcnews', 'nbcnews', 'cbsnews', 'trtworld', 'dwnews', 'cgtnofficial', 'reuters',
+  'apnews', 'washingtonpost', 'itvnews', 'euronews', 'bbcnews', 'cnn', 'foxnews', 'dailymail', 'wwe', 'ufc',
+  'nfl', 'nba', 'f1', 'espn', 'bleacherreport', 'houseofhighlights', 'livenation', 'ishowspeed', 'kaicenat', 'ninja',
+  'sykkuno', 'dukedennis', 'lacy', 'plaqueboymax', 'adinross', 'valkyrae', 'thegrefg', 'loud_coringa', 'gaules', 'twitch',
+  'tiktok', 'tiktoklive', 'tiktoklive_us', 'tiktokgaming', 'tiktok_uk', 'mrbeast', 'khaby.lame', 'zachking', 'gordonramsayofficial', 'nasa',
+  'natgeo',
 ];
+const LIVE_PAGES_PER_CALL = 30; // the rest of the ~45 requests a call may make: check_alive + room info
+const liveRooms = new Map(); // user → the room on their LIVE page (a new live gets a new room, so pages are re-read in turns)
+let liveTurn = 0;
 const WEBCAST = 'https://webcast.tiktok.com/webcast/room';
 const isUrl = (v) => typeof v === 'string' && /^https:\/\//.test(v);
 // A string, or the first of a list / quality map (HD before full HD: lighter for phones and TVs)
@@ -357,17 +366,20 @@ const firstUrl = (o) => {
 };
 
 export async function tiktokLive() {
-  const rooms = (
-    await mapLimit(TIKTOK_LIVE_ACCOUNTS, 8, async (user) => {
-      try {
-        const { ok, text } = await fetchText(`https://www.tiktok.com/@${user}/live`, { timeout: 8000 });
-        const room = ok ? text.match(/"roomId":"(\d{8,25})"/)?.[1] : null;
-        return room ? { user, room } : null;
-      } catch {
-        return null;
-      }
-    })
-  ).filter(Boolean);
+  const list = TIKTOK_LIVE_ACCOUNTS;
+  const n = Math.min(LIVE_PAGES_PER_CALL, list.length);
+  const from = (liveTurn++ * n) % list.length;
+  const slice = Array.from({ length: n }, (_, i) => list[(from + i) % list.length]);
+  await mapLimit(slice, 8, async (user) => {
+    try {
+      const { ok, text } = await fetchText(`https://www.tiktok.com/@${user}/live`, { timeout: 8000 });
+      const room = ok ? text.match(/"roomId":"(\d{8,25})"/)?.[1] : null;
+      if (room) liveRooms.set(user, room);
+    } catch {
+      /* this account another time */
+    }
+  });
+  const rooms = [...liveRooms].map(([user, room]) => ({ user, room }));
   if (!rooms.length) return { lives: [] };
   const { text } = await fetchText(`${WEBCAST}/check_alive/?aid=1988&room_ids=${rooms.map((r) => r.room).join(',')}`, { timeout: 8000 });
   const alive = new Set((JSON.parse(text).data || []).filter((d) => d.alive).map((d) => String(d.room_id_str || d.room_id)));

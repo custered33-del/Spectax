@@ -198,7 +198,30 @@ async function probeTikTokMore() {
   say('tiktok candidates live now', `HTTP ${a.status}: ${alive.length} live: ${found.filter((f) => alive.includes(f.room)).map((f) => f.u).join(',')}`);
 }
 
-for (const [name, fn] of [['TikTok more', probeTikTokMore]]) {
+// ── X: which public endpoints answer, and may a web page read them (CORS)? ──
+async function probeXCors() {
+  const origin = { Origin: 'https://custered33-del.github.io', Referer: 'https://custered33-del.github.io/' };
+  const tokenFor = (id) => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+  const widget = 'dnt=true&embedId=twitter-widget-0&frame=false&hideBorder=false&hideFooter=false&hideHeader=false&hideScrollBar=false&lang=en&origin=https%3A%2F%2Fcustered33-del.github.io%2FSpectax%2F&theme=dark';
+  for (const [label, url, headers] of [
+    ['timeline plain', 'https://syndication.twitter.com/srv/timeline-profile/screen-name/NASA', { Referer: 'https://platform.twitter.com/' }],
+    ['timeline widget', `https://syndication.twitter.com/srv/timeline-profile/screen-name/NASA?${widget}`, { Referer: 'https://platform.twitter.com/' }],
+    ['timeline from app', 'https://syndication.twitter.com/srv/timeline-profile/screen-name/wonderofscience', origin],
+    ['cdn timeline', 'https://cdn.syndication.twimg.com/timeline/profile?screen_name=NASA', origin],
+    ['tweet-result', `https://cdn.syndication.twimg.com/tweet-result?id=1854900000000000000&lang=en&token=${tokenFor('1854900000000000000')}`, origin],
+    ['tweet-result 20', `https://cdn.syndication.twimg.com/tweet-result?id=20&lang=en&token=${tokenFor('20')}`, origin],
+    ['embed page', 'https://platform.twitter.com/embed/Tweet.html?id=20&theme=dark', {}],
+  ]) {
+    const r = await get(url, { headers, timeout: 10000 });
+    const ids = uniq([...r.text.matchAll(/"id_str":"(\d{10,25})"/g)].map((m) => m[1]));
+    say(
+      `x ${label}`,
+      `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms, ${r.text.length} bytes, ${ids.length} ids, CORS ${r.headers.get('access-control-allow-origin') || 'none'}, limit ${r.headers.get('x-rate-limit-limit')} remaining ${r.headers.get('x-rate-limit-remaining')} reset ${r.headers.get('x-rate-limit-reset')}, frame ${r.headers.get('x-frame-options') || '-'} / ${(r.headers.get('content-security-policy') || '').match(/frame-ancestors[^;]*/)?.[0] || '-'}, starts ${r.text.slice(0, 80).replace(/\s+/g, ' ')}`,
+    );
+  }
+}
+
+for (const [name, fn] of [['X cors', probeXCors]]) {
   try {
     await fn();
   } catch (err) {
