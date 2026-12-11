@@ -221,7 +221,51 @@ async function probeXCors() {
   }
 }
 
-for (const [name, fn] of [['X cors', probeXCors]]) {
+// ── X: find post ids with a web search, then read each post (tweet-result) ──
+async function probeXSearch() {
+  const tokenFor = (id) => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+  const all = [];
+  for (const [label, q] of [
+    ['ddg NASA', 'site:x.com/NASA/status'],
+    ['ddg Rainmaker1973', 'site:x.com/Rainmaker1973/status'],
+    ['ddg wonderofscience video', 'site:x.com wonderofscience status video'],
+    ['ddg twitter.com SpaceX', 'site:twitter.com/SpaceX/status'],
+  ]) {
+    for (const [engine, url] of [
+      ['ddg', `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`],
+      ['ddg lite', `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`],
+      ['bing', `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en&cc=GB&count=50`],
+    ]) {
+      const r = await get(url, { timeout: 10000 });
+      const ids = uniq([...decodeURIComponent(r.text).matchAll(/(?:x|twitter)\.com\/(\w{1,15})\/status(?:es)?\/(\d{10,25})/g)].map((m) => `${m[1]}/${m[2]}`));
+      say(`x search ${label} ${engine}`, `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms, ${r.text.length} bytes, ${ids.length} posts: ${ids.slice(0, 8).join(' ')}`);
+      all.push(...ids.map((x) => x.split('/')[1]));
+    }
+  }
+  const ids = uniq(all);
+  let shown = 0;
+  let video = 0;
+  const years = [];
+  for (const id of ids.slice(0, 25)) {
+    const r = await get(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${tokenFor(id)}`, { timeout: 8000 });
+    let j = null;
+    try {
+      j = JSON.parse(r.text);
+    } catch {
+      /* empty or not json */
+    }
+    if (!j?.id_str) continue;
+    shown++;
+    years.push(String(j.created_at).slice(0, 7));
+    const hasVideo = (j.mediaDetails || []).some((m) => m.type === 'video' || m.type === 'animated_gif');
+    if (hasVideo) video++;
+    if (shown === 1) sample('x tweet-result keys', { keys: Object.keys(j), user: Object.keys(j.user || {}) });
+    if (hasVideo && video === 1) sample('x tweet-result video', trim(j));
+  }
+  say('x tweet-result', `${shown}/${Math.min(25, ids.length)} posts read, ${video} with video, months: ${years.join(',')}`);
+}
+
+for (const [name, fn] of [['X search', probeXSearch]]) {
   try {
     await fn();
   } catch (err) {
