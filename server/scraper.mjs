@@ -287,19 +287,21 @@ async function findTikTokUsers(query, diag) {
     ['ddg', `https://html.duckduckgo.com/html/?q=${q}`],
     ['bing', `https://www.bing.com/search?q=${q}&setlang=en&cc=GB`],
   ];
-  const found = new Set();
-  for (const [name, url] of engines) {
-    try {
-      const { status, text } = await fetchText(url, { timeout: 6000 });
-      const users = status < 400 ? tiktokUsersIn(text) : [];
-      diag?.push(`${name}: ${status}, ${users.length} accounts`);
-      users.forEach((u) => found.add(u));
-    } catch (err) {
-      diag?.push(`${name}: ${err?.name || 'error'}`);
-    }
-    if (found.size >= 3) break;
-  }
-  return [...found];
+  // Both at once, briefly: they often turn cloud servers away, and this mustn't hold up the rest
+  const lists = await Promise.all(
+    engines.map(async ([name, url]) => {
+      try {
+        const { status, text } = await fetchText(url, { timeout: 3500 });
+        const users = status < 400 ? tiktokUsersIn(text) : [];
+        diag?.push(`${name}: ${status}, ${users.length} accounts`);
+        return users;
+      } catch (err) {
+        diag?.push(`${name}: ${err?.name || 'error'}`);
+        return [];
+      }
+    }),
+  );
+  return [...new Set(lists.flat())];
 }
 
 // ── Search ─────────────────────────────────────────────────
