@@ -1,7 +1,9 @@
 /**
- * X (Twitter) posts for Spectax: read from X's public embed timelines
- * (syndication.twitter.com, what embedded profiles on other sites show), cleaned
- * into small records the app can show: text, photos, a video.
+ * X (Twitter) posts for Spectax, cleaned into small records the app can show:
+ * text, photos, a video. Two public sources, both what X serves for embeds on
+ * other sites: profile timelines (syndication.twitter.com, often rate-limited
+ * for servers) and single posts (cdn.syndication.twimg.com/tweet-result). Post
+ * ids for the second come from links people share (Hacker News' public search).
  *
  * Pure functions only (no network): used by the Worker (server/scraper.mjs), the
  * scheduled collector (scripts/ingest-x.mjs) and the app, and unit-tested.
@@ -95,6 +97,52 @@ export function cleanPost(t) {
     created_at: Number.isFinite(created) ? new Date(created).toISOString() : null,
     reposted_by: orig && by && by !== user.screen_name ? by : null,
   };
+}
+
+/** Where X serves one post for embeds (the token is the one X's own embed script uses). */
+export function tweetResultUrl(id) {
+  const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+  return `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${token}`;
+}
+
+/** Post ids in any text (links to x.com/…/status/…), newest first. */
+export function postIdsIn(text) {
+  let t = String(text || '');
+  try {
+    t = decodeURIComponent(t);
+  } catch {
+    /* keep it as it is */
+  }
+  const ids = new Set([...t.matchAll(/(?:x|twitter)\.com\/\w{1,15}\/status(?:es)?\/(\d{10,25})/g)].map((m) => m[1]));
+  return [...ids].sort((a, b) => (BigInt(b) > BigInt(a) ? 1 : -1));
+}
+
+const pixels = (url) => {
+  const m = String(url).match(/\/(\d{2,4})x(\d{2,4})\//);
+  return m ? Number(m[1]) * Number(m[2]) : 0;
+};
+
+/** One post as tweet-result gives it → a Spectax X post, or null. */
+export function fromTweetResult(j) {
+  if (!j || j.__typename !== 'Tweet') return null; // gone, protected or age-restricted posts come back as tombstones
+  if (j.parent || j.in_reply_to_status_id_str) return null;
+  // mp4 files sit in `video` (for the first video); `mediaDetails` often lists only the stream
+  const mp4s = (j.video?.variants || [])
+    .filter((v) => v.type === 'video/mp4')
+    .map((v) => ({ content_type: 'video/mp4', url: v.src, bitrate: pixels(v.src) }));
+  let used = false;
+  const media = (j.mediaDetails || []).map((m) => {
+    if ((m.type !== 'video' && m.type !== 'animated_gif') || used) return m;
+    used = true;
+    return { ...m, video_info: { ...m.video_info, variants: [...(m.video_info?.variants || []), ...mp4s] } };
+  });
+  return cleanPost({
+    ...j,
+    full_text: j.text,
+    extended_entities: { media },
+    reply_count: j.conversation_count,
+    retweeted_status: undefined,
+  });
 }
 
 /** Every post on a timeline page (HTML or its parsed data). */

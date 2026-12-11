@@ -22,6 +22,12 @@ const Repost = () => (
   </svg>
 );
 
+const Reply = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 5h16v11H9l-5 4V5Z" />
+  </svg>
+);
+
 /** Only one X video plays at a time. */
 function pauseOthers(e) {
   for (const v of document.querySelectorAll('video[data-xvideo]')) if (v !== e.currentTarget) v.pause();
@@ -149,9 +155,16 @@ export function XPostCard({ post, clamp = true }) {
         <span className="flex items-center gap-1" aria-label={`${post.likes} likes`}>
           <Heart /> {compact(post.likes)}
         </span>
-        <span className="flex items-center gap-1" aria-label={`${post.reposts} reposts`}>
-          <Repost /> {compact(post.reposts)}
-        </span>
+        {post.reposts > 0 && (
+          <span className="flex items-center gap-1" aria-label={`${post.reposts} reposts`}>
+            <Repost /> {compact(post.reposts)}
+          </span>
+        )}
+        {post.replies > 0 && (
+          <span className="flex items-center gap-1" aria-label={`${post.replies} replies`}>
+            <Reply /> {compact(post.replies)}
+          </span>
+        )}
       </footer>
     </article>
   );

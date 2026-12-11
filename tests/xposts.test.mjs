@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { timelineData, cleanPost, postsFromTimeline, okPost, mergePosts } from '../src/lib/xposts.js';
+import { timelineData, cleanPost, postsFromTimeline, okPost, mergePosts, postIdsIn, tweetResultUrl, fromTweetResult } from '../src/lib/xposts.js';
 import { route } from '../server/http.mjs';
 
 const user = (screen_name, extra = {}) => ({
@@ -133,4 +133,60 @@ test('X route: fixed accounts or one valid username, cached', () => {
   assert.equal(route(new URLSearchParams('op=x&user=@NASA')).key, 'x:nasa');
   assert.ok(route(new URLSearchParams('op=x&user=../../etc')).error);
   assert.ok(route(new URLSearchParams('op=x&user=waytoolongusername123')).error);
+});
+
+// The shape cdn.syndication.twimg.com/tweet-result gives (trimmed from a real answer)
+const result = {
+  __typename: 'Tweet',
+  favorite_count: 5,
+  lang: 'en',
+  possibly_sensitive: false,
+  created_at: '2026-12-10T06:29:36.000Z',
+  entities: { media: [{ url: 'https://t.co/wtHe5agPm2' }] },
+  id_str: '2130912800721760641',
+  text: 'Two legends finally meet: Doom running on a Lisp Machine. https://t.co/wtHe5agPm2',
+  user: { name: 'Stan', screen_name: 'full_duplex', is_blue_verified: true, verified: false, profile_image_url_https: 'https://pbs.twimg.com/profile_images/1/a_normal.jpg' },
+  mediaDetails: [
+    {
+      media_url_https: 'https://pbs.twimg.com/amplify_video_thumb/1/img/x.jpg',
+      original_info: { height: 1080, width: 1920 },
+      type: 'video',
+      url: 'https://t.co/wtHe5agPm2',
+      video_info: { duration_millis: 54170, variants: [{ content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/amplify_video/1/pl/a.m3u8' }] },
+    },
+  ],
+  video: {
+    variants: [
+      { type: 'application/x-mpegURL', src: 'https://video.twimg.com/amplify_video/1/pl/a.m3u8' },
+      { type: 'video/mp4', src: 'https://video.twimg.com/amplify_video/1/vid/avc1/480x270/low.mp4' },
+      { type: 'video/mp4', src: 'https://video.twimg.com/amplify_video/1/vid/avc1/640x360/mid.mp4' },
+      { type: 'video/mp4', src: 'https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/high.mp4' },
+    ],
+  },
+  conversation_count: 1,
+};
+
+test('X single post (tweet-result): text, the mp4 from `video`, replies; tombstones and replies skipped', () => {
+  const p = fromTweetResult(result);
+  assert.equal(p.id, 'x:2130912800721760641');
+  assert.equal(p.handle, 'full_duplex');
+  assert.equal(p.text, 'Two legends finally meet: Doom running on a Lisp Machine.');
+  assert.equal(p.media[0].type, 'video');
+  assert.match(p.media[0].mp4, /640x360\/mid\.mp4$/);
+  assert.equal(p.media[0].seconds, 54);
+  assert.equal(p.replies, 1);
+  assert.equal(p.created_at, '2026-12-10T06:29:36.000Z');
+  assert.ok(okPost(p));
+  assert.equal(fromTweetResult({ __typename: 'TweetTombstone' }), null);
+  assert.equal(fromTweetResult({ ...result, in_reply_to_status_id_str: '1' }), null);
+  assert.equal(fromTweetResult({ ...result, parent: { id_str: '1' } }), null);
+  assert.equal(fromTweetResult({ ...result, possibly_sensitive: true }), null);
+});
+
+test('X post ids from shared links; tweet-result address', () => {
+  const text = JSON.stringify({ hits: [{ url: 'https://x.com/NASA/status/1860000000000000001?s=20' }, { comment_text: 'see https:&#x2F;&#x2F;twitter.com/a_b/status/1860000000000000009 and x.com/NASA/status/1860000000000000001' }] })
+    + ' https%3A%2F%2Fx.com%2Fzz%2Fstatus%2F1860000000000000005';
+  assert.deepEqual(postIdsIn(text), ['1860000000000000009', '1860000000000000005', '1860000000000000001']);
+  assert.deepEqual(postIdsIn('x.com/home and x.com/NASA/status/abc'), []);
+  assert.match(tweetResultUrl('20'), /^https:\/\/cdn\.syndication\.twimg\.com\/tweet-result\?id=20&lang=en&token=[a-z0-9]+$/);
 });

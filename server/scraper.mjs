@@ -19,7 +19,7 @@ import { parseYouTubeFeed, shortsPlaylist, longPlaylist } from '../src/lib/youtu
 import { extractTikTokVideos, tiktokProfile, oembed as tiktokOembed, toRow as tiktokRow, idToDate } from '../scripts/tiktok.mjs';
 import { extractHashtags, cleanTags } from '../src/lib/platforms.js';
 import { compactRow } from '../src/lib/catalogRows.js';
-import { X_ACCOUNTS, X_HANDLE, postsFromTimeline, mergePosts } from '../src/lib/xposts.js';
+import { X_ACCOUNTS, X_HANDLE, postsFromTimeline, mergePosts, postIdsIn, tweetResultUrl, fromTweetResult } from '../src/lib/xposts.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 export const RX = {
@@ -410,26 +410,66 @@ export async function tiktokLive() {
 }
 
 // ── X posts ────────────────────────────────────────────────
-// X's public embed timelines (what profiles embedded on other sites show). X lets
-// each server ask only so often, so this reads a few accounts at a time (cached),
-// and the app also has the posts collected every few hours (x.json).
-export async function xPosts(handle) {
-  const users = handle ? [handle] : [...X_ACCOUNTS].sort(() => Math.random() - 0.5).slice(0, 4);
-  let limited = false;
-  const lists = await mapLimit(users, 4, async (u) => {
-    if (!X_HANDLE.test(u)) return [];
+// What X serves for embeds on other sites: a profile's timeline (X often turns
+// servers away from these) and single posts (tweet-result, which answers). Which
+// posts: the ones people shared lately, found through Hacker News' public search.
+
+/** One account's recent posts: { status, posts } (status 429 = X says not now). */
+export async function xTimeline(user) {
+  if (!X_HANDLE.test(user || '')) return { status: 400, posts: [] };
+  const { status, text } = await fetchText(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${user}`, {
+    timeout: 8000,
+    headers: { Referer: 'https://platform.twitter.com/' },
+  });
+  return { status, posts: status === 200 ? postsFromTimeline(text) : [] };
+}
+
+const HN_SEARCH = 'https://hn.algolia.com/api/v1/search_by_date';
+/** Ids of X posts people linked to lately (Hacker News stories and comments), newest first. */
+export async function sharedXPostIds() {
+  const urls = [
+    `${HN_SEARCH}?tags=story&query=${encodeURIComponent('x.com status')}&hitsPerPage=100`,
+    `${HN_SEARCH}?tags=comment&query=${encodeURIComponent('x.com status')}&hitsPerPage=100`,
+    `${HN_SEARCH}?tags=story&query=${encodeURIComponent('twitter.com status')}&hitsPerPage=50`,
+  ];
+  const lists = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const { ok, text } = await fetchText(url, { timeout: 8000 });
+        return ok ? postIdsIn(text) : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return postIdsIn(lists.flat().map((id) => `x.com/i/status/${id}`).join(' '));
+}
+
+/** Posts by id, skipping any that are gone, protected, replies or sensitive. */
+export async function xPostsById(ids, limit = 4) {
+  const posts = await mapLimit(ids, limit, async (id) => {
     try {
-      const { status, text } = await fetchText(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, {
-        timeout: 8000,
-        headers: { Referer: 'https://platform.twitter.com/' },
-      });
-      if (status === 429) limited = true;
-      return status === 200 ? postsFromTimeline(text) : [];
+      const { ok, text } = await fetchText(tweetResultUrl(id), { timeout: 8000 });
+      return ok && text ? fromTweetResult(JSON.parse(text)) : null;
     } catch {
-      return [];
+      return null;
     }
   });
-  return { posts: mergePosts(lists, 120), limited };
+  return posts.filter(Boolean);
+}
+
+/** For the app between collections: one account's timeline (if X allows) + shared posts. */
+export async function xPosts(handle) {
+  if (handle) {
+    const t = await xTimeline(handle).catch(() => ({ status: 0, posts: [] }));
+    return { posts: t.posts, limited: t.status === 429 };
+  }
+  const user = X_ACCOUNTS[Math.floor(Math.random() * X_ACCOUNTS.length)];
+  const [t, ids] = await Promise.all([xTimeline(user).catch(() => ({ status: 0, posts: [] })), sharedXPostIds()]);
+  // a random 30 of the newest 120 (a Worker call may make ~50 requests)
+  const pick = ids.slice(0, 120).sort(() => Math.random() - 0.5).slice(0, 30);
+  const shared = await xPostsById(pick, 6);
+  return { posts: mergePosts([t.posts, shared], 120), limited: t.status === 429 };
 }
 
 // ── Search ─────────────────────────────────────────────────

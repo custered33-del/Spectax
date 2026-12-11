@@ -1,29 +1,25 @@
 /**
- * Collects recent X posts for the app's "From X" shelf into one file (x.json).
- * Reads X's public embed timelines (what embedded profiles show on other sites),
- * one account at a time, and stops as soon as X says "too many requests". Posts
- * from the live site's previous x.json are kept, so a short run still ships a
- * full set.
+ * Collects X posts for the app's "From X" row and X tab into one file (x.json).
+ * Two sources, both what X serves for embeds on other sites:
+ *  - the timelines of the accounts in src/lib/xposts.js (one at a time; X often
+ *    says "too many requests" to servers, then this stops asking);
+ *  - posts people linked to lately (Hacker News' public search), read one by one.
+ * Posts from the live site's previous x.json are kept, so a thin run still ships
+ * a full set.
  *
  *   node scripts/ingest-x.mjs [out=public/x.json]
  *   PREVIOUS_X_URL=https://…/x.json   the live file to merge with (optional)
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { X_ACCOUNTS, postsFromTimeline, mergePosts } from '../src/lib/xposts.js';
+import { X_ACCOUNTS, mergePosts } from '../src/lib/xposts.js';
+import { xTimeline, sharedXPostIds, xPostsById } from '../server/scraper.mjs';
 
 const out = process.argv[2] || 'public/x.json';
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const KEEP = 400;
 const KEEP_DAYS = 45;
+const NEW_PER_RUN = 160;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function timeline(user) {
-  const res = await fetch(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${user}`, {
-    headers: { 'User-Agent': UA, Referer: 'https://platform.twitter.com/', 'Accept-Language': 'en-GB,en;q=0.9' },
-    signal: AbortSignal.timeout(15000),
-  });
-  return { status: res.status, posts: res.ok ? postsFromTimeline(await res.text()) : [] };
-}
 
 let previous = [];
 if (process.env.PREVIOUS_X_URL) {
@@ -35,32 +31,38 @@ if (process.env.PREVIOUS_X_URL) {
   }
 }
 
-const fresh = [];
+// 1. Timelines, until X says no
+const fromTimelines = [];
 let read = 0;
 for (const user of [...X_ACCOUNTS].sort(() => Math.random() - 0.5)) {
   let r;
   try {
-    r = await timeline(user);
+    r = await xTimeline(user);
   } catch (e) {
     console.log(`@${user}: ${e.name === 'TimeoutError' ? 'timed out' : e.message}`);
     continue;
   }
   if (r.status === 429) {
-    console.log(`@${user}: X says too many requests; stopping here`);
+    console.log(`@${user}: X says too many requests; no more timelines this run`);
     break;
   }
   read++;
-  console.log(`@${user}: HTTP ${r.status}, ${r.posts.length} posts (${r.posts.filter((p) => p.media.some((m) => m.mp4)).length} with video)`);
-  fresh.push(r.posts);
+  console.log(`@${user}: HTTP ${r.status}, ${r.posts.length} posts`);
+  fromTimelines.push(r.posts);
   await wait(1500);
 }
 
+// 2. Posts people shared (only ones we don't have yet)
+const have = new Set(previous.map((p) => p.post_id));
+const ids = (await sharedXPostIds()).filter((id) => !have.has(id));
+const shared = await xPostsById(ids.slice(0, NEW_PER_RUN), 4);
+console.log(`shared posts: ${ids.length} new ids, ${shared.length} readable (${shared.filter((p) => p.media.some((m) => m.mp4)).length} with video)`);
+
 const cutoff = new Date(Date.now() - KEEP_DAYS * 86400e3).toISOString();
-const posts = mergePosts([...fresh, previous], 300).filter((p) => !p.created_at || p.created_at > cutoff);
-const newCount = fresh.flat().length;
-console.log(`::notice::X posts: ${newCount} read from ${read}/${X_ACCOUNTS.length} accounts, ${previous.length} kept from before, ${posts.length} in x.json`);
-if (!posts.length) {
-  console.log('::warning::no X posts at all; the app will just not show the X shelf');
-}
+const posts = mergePosts([...fromTimelines, shared, previous], KEEP).filter((p) => !p.created_at || p.created_at > cutoff);
+const fresh = fromTimelines.flat().length + shared.length;
+const videos = posts.filter((p) => p.media.some((m) => m.mp4)).length;
+console.log(`::notice::X posts: ${fresh} new (${read}/${X_ACCOUNTS.length} timelines, ${shared.length} shared), ${previous.length} from before, ${posts.length} in x.json (${videos} with video)`);
+if (!posts.length) console.log('::warning::no X posts at all; the app just won’t show the X row');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify({ updated: new Date().toISOString(), posts }));
