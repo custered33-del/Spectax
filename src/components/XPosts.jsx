@@ -28,43 +28,71 @@ const Reply = () => (
   </svg>
 );
 
-/** Only one X video plays at a time. */
-function pauseOthers(e) {
-  for (const v of document.querySelectorAll('video[data-xvideo]')) if (v !== e.currentTarget) v.pause();
-}
-
 const hide = (e) => (e.currentTarget.style.visibility = 'hidden'); // a picture X won't give: no broken icon
 const small = (url) => `${url}?name=small`;
 const ratio = (m) => (m.w > 0 && m.h > 0 ? Math.min(1.6, Math.max(0.6, m.w / m.h)) : 16 / 9);
 
+/** Only one X video plays at a time (they live in little frames, see Video). */
+const playing = new Set();
+function onlyThis(v) {
+  for (const other of playing) if (other !== v) other.pause();
+}
+
+const esc = (u) => String(u).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+/**
+ * X's video server turns away requests that say they come from another site, so
+ * the video plays in a tiny same-site frame whose page sends no "came from".
+ */
+const frameDoc = (m) =>
+  `<!doctype html><meta name="referrer" content="no-referrer"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{display:block;width:100%;height:100%;object-fit:contain}</style>` +
+  `<video src="${esc(m.mp4)}" poster="${esc(m.poster)}" controls playsinline preload="auto"${m.type === 'gif' ? ' loop muted' : ''}></video>`;
+
 function Video({ m, label }) {
   const [on, setOn] = useState(false);
-  const ref = useRef(null);
+  const box = useRef(null);
+  const video = useRef(null);
   useEffect(() => {
-    if (on) ref.current?.play().catch(() => {});
+    if (on) box.current?.focus({ preventScroll: true });
+    return () => {
+      if (video.current) playing.delete(video.current);
+    };
   }, [on]);
-  const box = 'relative block w-full overflow-hidden rounded-xl bg-black';
+  const hook = (e) => {
+    const v = e.currentTarget.contentDocument?.querySelector('video');
+    if (!v) return;
+    video.current = v;
+    playing.add(v);
+    v.addEventListener('play', () => onlyThis(v));
+    v.play().catch(() => {}); // no sound allowed yet: its own play button is there
+  };
+  // TV remote / keyboard: OK or Space on the frame plays and pauses
+  const keys = (e) => {
+    const v = video.current;
+    if (!v || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    if (v.paused) v.play().catch(() => {});
+    else v.pause();
+  };
+  const boxClass = 'relative block w-full overflow-hidden rounded-xl bg-black';
   if (on) {
     return (
-      <div className={box} style={{ aspectRatio: ratio(m) }}>
-        <video
-          ref={ref}
+      <div ref={box} tabIndex={0} onKeyDown={keys} className={boxClass} style={{ aspectRatio: ratio(m) }} aria-label={`Video: ${label}`}>
+        <iframe
           data-xvideo
-          src={m.mp4}
-          poster={m.poster}
-          controls
-          playsInline
-          loop={m.type === 'gif'}
-          muted={m.type === 'gif'}
-          preload="auto"
-          onPlay={pauseOthers}
-          className="absolute inset-0 size-full object-contain"
+          title={`Video: ${label}`}
+          srcDoc={frameDoc(m)}
+          referrerPolicy="no-referrer"
+          allow="autoplay; fullscreen; picture-in-picture"
+          allowFullScreen
+          tabIndex={-1}
+          onLoad={hook}
+          className="absolute inset-0 size-full border-0"
         />
       </div>
     );
   }
   return (
-    <button type="button" onClick={() => setOn(true)} className={box} style={{ aspectRatio: ratio(m) }} aria-label={`Play video: ${label}`}>
+    <button type="button" onClick={() => setOn(true)} className={boxClass} style={{ aspectRatio: ratio(m) }} aria-label={`Play video: ${label}`}>
       <img src={small(m.poster)} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={hide} className="absolute inset-0 size-full object-cover" />
       <span className="absolute inset-0 grid place-items-center">
         <span className="grid size-12 place-items-center rounded-full bg-black/60 text-white">
