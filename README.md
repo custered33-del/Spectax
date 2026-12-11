@@ -10,8 +10,11 @@ It's a mobile-first PWA built with React (Vite), Tailwind CSS v4 and Supabase (f
 - **Everything comes in by itself:** no links to paste. Every 3 hours a scraper pulls the newest videos from about 85 hand-picked YouTube channels, plus channels it **finds by itself** by searching YouTube for ~100 topics (remembered from run to run, up to 1,200), and 116 TikTok creators. The catalog grows with every run.
 - **Variety:** the same creator never shows up twice within 6 videos, and YouTube and TikTok take turns rather than one flooding the feed. Tap **Not interested in …** in a video's drawer to drop a creator (undo it in Settings).
 - **Installable PWA** for the iOS and Android home screen, with an offline app shell.
+- **Spectax accounts:** create an account with a username and password, or link a TV or new device by typing its 6-character code on a signed-in phone. Plus, Saves, Iss, Secores and Friends follow you to every device. A guest's activity comes along when they make an account.
+- **TV and Windows apps:** an Android TV / Google TV / Fire TV app (`apps/android-tv`) driven by the remote, and a Windows app (`apps/windows`). TVs, the Windows app and wide screens get a big-screen layout: menu on the left, the video in the middle, what's playing on the right.
+- **Full screen:** one button hides everything but the video.
 
-> **Runs immediately.** With no Supabase keys, everyone watches as a Guest and their Plus / Save / Iss stay on the device (localStorage). The videos are still the real live catalog. Add Supabase keys to get accounts, sync, Friends and live comments.
+> **Runs immediately.** Guests watch straight away and their Plus / Save / Iss stay on the device (localStorage). Accounts live on the same Cloudflare Worker as the live search (see *Spectax accounts* below); Supabase is an optional alternative.
 
 ---
 
@@ -67,7 +70,11 @@ spectax/
 │   ├── restore-catalog.mjs       # CI fallback: re-ships the live catalog if a scrape fails
 │   ├── sources.mjs               # ★ the source list: YouTube channels, TikTok creators, Twitch logins
 │   └── build-seed-sql.mjs        # regenerate seed.sql after editing seed.js
-├── tests/                        # node:test: ranking mix, URL detection, feed parser
+├── server/                       # Cloudflare Worker: live search scraper + accounts (accounts.mjs, Durable Object)
+├── apps/
+│   ├── android-tv/               # Spectax TV app (Android TV / Google TV / Fire TV)
+│   └── windows/                  # Spectax for Windows (Electron)
+├── tests/                        # node:test: ranking mix, URL detection, feed parser, accounts
 └── src/
     ├── main.jsx · App.jsx · index.css (design tokens)
     ├── lib/
@@ -98,7 +105,7 @@ spectax/
         ├── FriendsFeed.jsx       # Friends filter
         ├── WatchPage.jsx         # distraction-free player and Up next
         ├── ProfilePage.jsx       # Saved × · Reposted = · Secores · Friends
-        └── AuthPage.jsx          # Google · email · Guest
+        └── AuthPage.jsx          # opening page: Start watching · Create account · Sign in · Link with a code
 ```
 
 ---
@@ -144,7 +151,27 @@ Every push also runs `scripts/scraper-selftest.mjs` in Actions. It tests the scr
 
 ---
 
-## 3. Supabase setup (free tier, about 5 minutes)
+## 2c. Spectax accounts and linked devices
+
+Accounts are part of the Cloudflare Worker (`server/accounts.mjs`), stored in a **Durable Object with SQLite** (free plan). `scripts/deploy-worker.mjs` creates it on the first deploy.
+
+- **Sign up / sign in:** username + password. The password is stretched on the device (PBKDF2-SHA-256, 150,000 rounds) and only that result is sent; the server stores a salted hash of it. Sign-in tries are limited (10 per 15 minutes per username).
+- **Sessions:** one random token per device; the server keeps only its hash. *Profile → Link a device* lists every device with **Sign out**. Changing the password signs out every other device.
+- **Link a TV or new device:** on the new device choose *Link it with a code*. It shows 6 characters for 10 minutes and checks every few seconds. Type them on a signed-in device under *Profile → Link a device*; the new device signs itself in.
+- **Synced:** Plus, Save, Iss, views (the newest 3,000), Secores (creators and people), profile, comments. Videos you act on travel with you, so a Save on the phone appears on the TV.
+- **Friends:** search usernames on the Friends tab; mutual Secores are Friends, and their Iss reposts show up there.
+- **Run it locally:** `npm run api` keeps accounts in `.data/accounts.db` (`ACCOUNTS_DB=:memory:` for a throwaway one).
+
+## 2d. TV and Windows apps
+
+`.github/workflows/apps.yml` builds both whenever `apps/` changes (or on *Run workflow*) and puts them on the **apps** release. The site then serves the TV app at `<site>/tv.apk`.
+
+- **TV (`apps/android-tv`, Java, no extra libraries):** a launcher app for Android TV, Google TV and Fire TV (it also runs on phones and tablets). It opens the live site full screen with sound allowed and adds `SpectaxTV` to the user agent, so the site skips the install screen and uses its TV layout. **To install:** on the TV get the free *Downloader* app, open it, type `custered33-del.github.io/Spectax/tv.apk` and allow it to install apps.
+- **Remote:** ▲/▼ change the video, OK pauses or turns the sound on, ◀ opens the menu, ▶ goes to Plus / Save / Iss. Everywhere else the arrows move a focus ring to the nearest button or video, and Back closes a sheet or goes back (on the home screen it leaves the app). `?tv=1` turns the TV layout on in any browser (`?tv=0` off).
+- **Windows (`apps/windows`, Electron):** an installer, `Spectax-Setup.exe`, from the apps release (*Settings → Spectax on your TV and computer → Download*). It isn't code-signed, so Windows SmartScreen asks once: *More info → Run anyway*. F11 toggles full screen.
+- **Signing the TV app:** without secrets each build gets its own debug key, so a newer build only installs after removing the old one. The app just opens the live site, so it rarely needs updating. For updates in place, add the repo secrets `ANDROID_KEYSTORE_B64` (base64 of a `.jks` with key alias `spectax`) and `ANDROID_KEYSTORE_PASSWORD`.
+
+## 3. Supabase setup (optional, instead of Spectax accounts)
 
 1. Create a project at [supabase.com](https://supabase.com) (the Free plan is fine).
 2. Go to **SQL Editor → New query**, paste [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. Then do the same with [`supabase/seed.sql`](supabase/seed.sql).
@@ -262,6 +289,7 @@ See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is uni
 - **App only:** in a browser tab Spectax shows only an install screen (with an *Install* button where the browser offers one). It runs once opened from the home screen or as a desktop app. Automated tests can set `localStorage['spectax:allow-browser'] = '1'`, and `npm run dev` is never gated.
 - **Install on Android:** open the site in Chrome and choose **Install app**.
 - **Install on iOS:** open the site in Safari, tap **Share**, then **Add to Home Screen**.
+- **TVs and Windows:** see *TV and Windows apps* above. A TV's own browser (and the TV and Windows apps) skip the install screen.
 
 ### Embed notes
 
