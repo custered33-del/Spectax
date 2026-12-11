@@ -154,6 +154,7 @@ test('search knows which accounts are named like the query', () => {
   assert.equal(closeness('abc', ['abd']), 0); // too short to guess spellings
   assert.deepEqual(tiktokGuesses('Khaby Lame'), ['khabylame', 'khaby_lame', 'khaby.lame']);
   assert.deepEqual(tiktokGuesses('@zachking'), ['zachking']);
+  assert.deepEqual(tiktokGuesses('khaby.lame'), ['khaby.lame', 'khabylame', 'khaby_lame']);
   assert.deepEqual(tiktokGuesses('a/b'), []);
   const ddg = '<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.tiktok.com%2F%40zachking%2Fvideo%2F123">x</a>';
   const bing = '<cite>https://www.tiktok.com › <strong>@khaby.lame</strong></cite><a href="https://www.tiktok.com/@small_one">';

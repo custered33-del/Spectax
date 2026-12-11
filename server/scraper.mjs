@@ -257,14 +257,11 @@ function rankChannels(query, channels) {
     .map(({ c, s }) => ({ ...c, close: s > 0 }));
 }
 
-/** TikTok usernames a name could be: 'khaby lame' → khabylame, khaby_lame, khaby.lame. */
+/** TikTok usernames a name could be: as typed first, then 'khaby lame' → khabylame, khaby_lame, khaby.lame. */
 export function tiktokGuesses(query) {
-  const words = String(query || '')
-    .toLowerCase()
-    .replace(/^@/, '')
-    .split(/[\s_.\-]+/)
-    .filter(Boolean);
-  const out = new Set([words.join(''), words.join('_'), words.join('.')]);
+  const name = String(query || '').toLowerCase().trim().replace(/^@/, '');
+  const words = name.split(/[\s_.\-]+/).filter(Boolean);
+  const out = new Set([name.replace(/\s+/g, ''), words.join(''), words.join('_'), words.join('.')]);
   return [...out].filter((u) => RX.tiktokUser.test(u)).slice(0, 3);
 }
 
@@ -320,14 +317,18 @@ export async function search(q, { type } = {}) {
     const videos = await fillCreators(videosFromData(data).map((v) => ({ ...ytRow({ ...v, format: 'short' }), handle: v.handle })), 30);
     return { videos, channels: [], next: token ? packToken({ t: token, k: CLIENT.key || undefined, v: CLIENT.version }) : null };
   }
-  const [yt, tt] = await Promise.all([
+  const [yt, ...tts] = await Promise.all([
     youtubeSearch(query).catch(() => ({ videos: [], channels: [], next: null })),
-    tiktokGuesses(query)[0] ? tiktokUser(tiktokGuesses(query)[0], { limit: 12, confirm: false }).catch(() => null) : null,
+    // The name as typed, and its first other spelling
+    ...tiktokGuesses(query)
+      .slice(0, 2)
+      .map((u) => tiktokUser(u, { limit: 12, confirm: false }).catch(() => null)),
   ]);
+  const tt = tts.filter(Boolean);
   const videos = await fillCreators(yt.videos.map((v) => ({ ...ytRow(v), handle: v.handle })));
   return {
-    videos: [...(tt?.videos || []), ...videos],
-    channels: rankChannels(query, [...(tt ? [tt.channel] : []), ...yt.channels]),
+    videos: [...tt.flatMap((t) => t.videos), ...videos],
+    channels: rankChannels(query, [...tt.map((t) => t.channel), ...yt.channels]),
     next: yt.next,
   };
 }
