@@ -10,5 +10,6 @@ supabase/.temp
 public/catalog.json
 public/catalog-*.json
 public/channels.json
+public/x.json
 cloudflare/worker.js
 .data/

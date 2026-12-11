@@ -5,7 +5,7 @@
  *
  *   node scripts/scraper-selftest.mjs
  */
-import { search, accounts, more, channel, related, liveNow, tiktokLive } from '../server/scraper.mjs';
+import { search, accounts, more, channel, related, liveNow, tiktokLive, xPosts } from '../server/scraper.mjs';
 
 const say = (title, msg) => console.log(process.env.GITHUB_ACTIONS ? `::notice title=${title}::${msg}` : `${title}: ${msg}`);
 const warn = (title, msg) => console.log(process.env.GITHUB_ACTIONS ? `::warning title=${title}::${msg}` : `WARN ${title}: ${msg}`);
@@ -106,6 +106,22 @@ if (tl.out) {
   }
 }
 
+// X posts (public embed timelines) and whether their videos play from another site
+const xp = await step('X posts', () => xPosts());
+if (xp.out) {
+  const v = xp.out.posts.filter((p) => p.media.some((m) => m.mp4));
+  (xp.out.posts.length ? say : warn)('X posts', `${xp.out.posts.length} posts (${v.length} with video) in ${xp.ms} ms${xp.out.limited ? ', X said too many requests' : ''}: ${xp.out.posts.slice(0, 3).map((p) => `@${p.handle}: ${p.text.slice(0, 30)}`).join(' | ')}`);
+  const mp4 = v[0]?.media.find((m) => m.mp4)?.mp4;
+  if (mp4) {
+    try {
+      const res = await fetch(mp4, { headers: { Range: 'bytes=0-1023', Referer: 'https://custered33-del.github.io/' }, signal: AbortSignal.timeout(10000) });
+      (res.status < 300 ? say : warn)('X video', `HTTP ${res.status}, ${res.headers.get('content-type')}`);
+    } catch (err) {
+      warn('X video', `no answer (${err?.name || err})`);
+    }
+  }
+}
+
 const API_URL = process.env.API_URL;
 if (API_URL) {
   const ask = async (params) => {
@@ -149,11 +165,12 @@ if (API_URL) {
   for (const [label, params] of [
     ['YouTube lives', { op: 'live' }],
     ['TikTok lives', { op: 'live', platform: 'tiktok' }],
+    ['X posts', { op: 'x' }],
   ]) {
     try {
       const r = await ask(params);
-      const l = r.j.lives || [];
-      (r.status === 200 ? say : warn)(`live API ${label}`, `HTTP ${r.status}, CORS ${r.cors || 'missing'}: ${l.length} on air in ${r.ms} ms${l[0] ? ` · ${l[0].creator}: ${String(l[0].title).slice(0, 40)}` : ''}${r.status >= 400 ? ' · ' + r.text.slice(0, 160) : ''}`);
+      const l = r.j.lives || r.j.posts || [];
+      (r.status === 200 ? say : warn)(`live API ${label}`, `HTTP ${r.status}, CORS ${r.cors || 'missing'}: ${l.length} on air in ${r.ms} ms${l[0] ? ` · ${l[0].creator || '@' + l[0].handle}: ${String(l[0].title ?? l[0].text).slice(0, 40)}` : ''}${r.status >= 400 ? ' · ' + r.text.slice(0, 160) : ''}`);
     } catch (err) {
       warn(`live API ${label}`, `failed: ${err?.message || err}`);
     }

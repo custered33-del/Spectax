@@ -46,6 +46,12 @@ jobs:
       - name: Keep the previous catalog if scraping failed
         if: steps.ingest.outcome != 'success'
         run: node scripts/restore-catalog.mjs "$LIVE_CATALOG" public || echo "::warning::no previous catalog; shipping the starter set only"
+      - name: Collect recent X posts (x.json, merged with the live one)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node scripts/ingest-x.mjs public/x.json
+        env:
+          PREVIOUS_X_URL: https://${{ github.repository_owner }}.github.io/${{ env.REPO_NAME }}/x.json
       - name: Build
         run: npm run build
         env:

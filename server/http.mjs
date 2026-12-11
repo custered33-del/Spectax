@@ -11,6 +11,7 @@
  *   GET ?op=related&v=…                   videos YouTube shows next to one
  *   GET ?op=live[&q=…]                    YouTube streams live right now (on a subject)
  *   GET ?op=live&platform=tiktok          TikTok LIVEs on now (from a fixed list of accounts)
+ *   GET ?op=x[&user=…]                    recent X posts (a few picked accounts, or one)
  *
  *   POST /u/<action>  {…}                  accounts (server/accounts.mjs): sign in, sync,
  *                                         device links, friends, comments. Token in
@@ -27,6 +28,7 @@ const RX = scraper.RX;
 const NAME = /^[^\u0000-\u001f<>]{1,80}$/;
 const CACHE_MS = 10 * 60 * 1000;
 const LIVE_CACHE_MS = 3 * 60 * 1000; // who's live changes by the minute
+const X_CACHE_MS = 20 * 60 * 1000; // X allows few requests per server
 const RATE = { windowMs: 60 * 1000, max: 120 }; // one search asks several things (accounts, Shorts, more pages)
 const DEFAULT_ORIGINS = ['https://custered33-del.github.io', 'http://localhost:5173', 'http://localhost:4173'];
 
@@ -110,7 +112,12 @@ export function route(params) {
     if (q && (q.length > 100 || !NAME.test(q))) return { error: 'q: 1–100 characters' };
     return { key: `live:yt:${q.toLowerCase()}`, ttl: LIVE_CACHE_MS, run: () => scraper.liveNow(q) };
   }
-  return { error: 'op: search, accounts, more, channel, related or live' };
+  if (op === 'x') {
+    const user = String(params.get('user') || '').replace(/^@/, '');
+    if (user && !/^\w{1,15}$/.test(user)) return { error: 'bad X username' };
+    return { key: `x:${user.toLowerCase() || 'mix'}`, ttl: X_CACHE_MS, run: () => scraper.xPosts(user || null) };
+  }
+  return { error: 'op: search, accounts, more, channel, related, live or x' };
 }
 
 /**

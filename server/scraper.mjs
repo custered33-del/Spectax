@@ -19,6 +19,7 @@ import { parseYouTubeFeed, shortsPlaylist, longPlaylist } from '../src/lib/youtu
 import { extractTikTokVideos, tiktokProfile, oembed as tiktokOembed, toRow as tiktokRow, idToDate } from '../scripts/tiktok.mjs';
 import { extractHashtags, cleanTags } from '../src/lib/platforms.js';
 import { compactRow } from '../src/lib/catalogRows.js';
+import { X_ACCOUNTS, X_HANDLE, postsFromTimeline, mergePosts } from '../src/lib/xposts.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 export const RX = {
@@ -394,6 +395,29 @@ export async function tiktokLive() {
     }
   });
   return { lives: lives.filter(Boolean).sort((a, b) => b.viewers - a.viewers) };
+}
+
+// ── X posts ────────────────────────────────────────────────
+// X's public embed timelines (what profiles embedded on other sites show). X lets
+// each server ask only so often, so this reads a few accounts at a time (cached),
+// and the app also has the posts collected every few hours (x.json).
+export async function xPosts(handle) {
+  const users = handle ? [handle] : [...X_ACCOUNTS].sort(() => Math.random() - 0.5).slice(0, 4);
+  let limited = false;
+  const lists = await mapLimit(users, 4, async (u) => {
+    if (!X_HANDLE.test(u)) return [];
+    try {
+      const { status, text } = await fetchText(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, {
+        timeout: 8000,
+        headers: { Referer: 'https://platform.twitter.com/' },
+      });
+      if (status === 429) limited = true;
+      return status === 200 ? postsFromTimeline(text) : [];
+    } catch {
+      return [];
+    }
+  });
+  return { posts: mergePosts(lists, 120), limited };
 }
 
 // ── Search ─────────────────────────────────────────────────
