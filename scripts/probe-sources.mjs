@@ -273,7 +273,29 @@ async function probeXSearch() {
   say('x tweet-result', `${shown}/${Math.min(25, ids.length)} posts read, ${video} with video, months: ${years.join(',')}`);
 }
 
-for (const [name, fn] of [['X search', probeXSearch]]) {
+// ── X video files: what makes video.twimg.com say yes? ──
+async function probeXVideo() {
+  const { sharedXPostIds, xPostsById } = await import('../server/scraper.mjs');
+  const posts = await xPostsById((await sharedXPostIds()).slice(0, 30), 4);
+  const vids = posts.flatMap((p) => p.media.filter((m) => m.mp4)).slice(0, 3);
+  for (const m of vids) {
+    for (const [label, headers] of [
+      ['nothing', {}],
+      ['range', { Range: 'bytes=0-1023' }],
+      ['referer app', { Referer: 'https://custered33-del.github.io/' }],
+      ['referer app + range', { Referer: 'https://custered33-del.github.io/', Range: 'bytes=0-1023' }],
+      ['referer x', { Referer: 'https://x.com/' }],
+      ['origin app', { Origin: 'https://custered33-del.github.io' }],
+    ]) {
+      const r = await get(m.mp4, { headers: { 'User-Agent': UA, ...headers }, timeout: 10000 });
+      say(`x video ${label}`, `HTTP ${r.status} ${r.error || ''}, ${r.headers.get('content-type')}, ${r.text.length} bytes, CORS ${r.headers.get('access-control-allow-origin') || 'none'} · ${m.mp4.replace(/^https:\/\/video\.twimg\.com/, '')}`);
+    }
+    const poster = await get(`${m.poster}?name=small`, { headers: { Referer: 'https://custered33-del.github.io/' } });
+    say('x poster', `HTTP ${poster.status}, ${poster.headers.get('content-type')}`);
+  }
+}
+
+for (const [name, fn] of [['X video', probeXVideo]]) {
   try {
     await fn();
   } catch (err) {
