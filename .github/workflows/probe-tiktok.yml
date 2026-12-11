@@ -1,0 +1,32 @@
+# Opens the live site in phone browsers and reports what TikTok's player does.
+# Runs when the probe changes, or by hand (Actions → Probe TikTok player → Run workflow).
+name: Probe TikTok player
+
+on:
+  push:
+    branches: [main, claude/blissful-ride-24opx5]
+    paths: [scripts/probe-tiktok-player.mjs, .github/workflows/probe-tiktok.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i --no-save playwright@1
+      - run: npx playwright install --with-deps chromium webkit
+      - run: node scripts/probe-tiktok-player.mjs
+        env:
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-shots
+          path: probe-shots
