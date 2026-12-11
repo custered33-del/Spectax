@@ -14,8 +14,14 @@
  *  Variety: one prolific channel can't take over. Each extra video from the
  *  same creator scores a bit lower, the same creator never comes back within
  *  a few slides, and a long run of one platform makes room for the other.
+ *
+ *  Start → direction: a new account sees the most-watched videos first. Every
+ *  Plus / Save / Iss shifts weight from "popular" to "what you like", which is
+ *  matched on tags AND on the words in titles (rare words count most), so a
+ *  couple of Plus on 3D printing, planes or Sonic is enough to steer the feed.
  */
 import { creatorKey } from './platforms.js';
+import { rarity, termsOf, wordCounts } from './topics.js';
 
 export const WEIGHTS = Object.freeze({ view: 1, plus: 3, save: 4, iss: 5 });
 export const MIX = Object.freeze({ personal: 0.7, friends: 0.15, fresh: 0.15 });
@@ -53,26 +59,75 @@ export function mulberry32(seed) {
 export function buildAffinity(interactions, videosById) {
   const tags = {};
   const creators = {};
+  const words = {};
   for (const i of interactions) {
     const v = videosById.get(i.video_id);
     if (!v) continue;
     const w = i.weight ?? WEIGHTS[i.type] ?? 0;
     for (const t of v.tags || []) tags[t] = (tags[t] || 0) + w;
+    for (const t of termsOf(v).words) words[t] = (words[t] || 0) + w;
     const ck = creatorKey(v.creator);
     if (ck) creators[ck] = (creators[ck] || 0) + w;
   }
-  return { tags, creators };
+  return { tags, creators, words };
 }
 
 /** Applies an optimistic +/- delta to an affinity map (used right after a tap). */
 export function bumpAffinity(affinity, video, delta) {
   const tags = { ...affinity.tags };
   const creators = { ...affinity.creators };
+  const words = { ...(affinity.words || {}) };
   for (const t of video.tags || []) tags[t] = Math.max(0, (tags[t] || 0) + delta);
+  for (const t of termsOf(video).words) words[t] = Math.max(0, (words[t] || 0) + delta);
   const ck = creatorKey(video.creator);
   if (ck) creators[ck] = Math.max(0, (creators[ck] || 0) + delta);
-  return { tags, creators };
+  return { tags, creators, words };
 }
+
+/**
+ * 0…1 match between a video's words (title + tags) and the words of what you
+ * engaged with. Words most videos share count for little; rare ones a lot.
+ */
+export function wordMatch(video, wordAffinity, scale, df, n) {
+  if (!wordAffinity) return 0;
+  let sum = 0;
+  for (const w of termsOf(video).words) {
+    const a = wordAffinity[w];
+    if (a) sum += a * rarity(df, n, w);
+  }
+  return sum / (sum + scale);
+}
+
+/** 0…1 from how many people watched it (≈1 at 10 million views). */
+export function popularityOf(v) {
+  const views = v.views > 0 ? v.views : Math.max(0, v.score || 0) * 2000;
+  return Math.min(1.2, Math.log10(1 + views) / 7);
+}
+
+/**
+ * How popular each video is next to others of its kind (TikToks with TikToks,
+ * Shorts with Shorts): view counts aren't comparable across platforms, and a
+ * new account should see the best of each, not just the platform with the
+ * biggest numbers. → Map(video → 0…1)
+ */
+export function popularityWithinKind(videos) {
+  const groups = new Map();
+  for (const v of videos) {
+    const k = `${v.platform}:${v.format}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(v);
+  }
+  const out = new Map();
+  for (const list of groups.values()) {
+    const sorted = list.map((v) => [v, popularityOf(v)]).sort((a, b) => a[1] - b[1]);
+    const last = Math.max(1, sorted.length - 1);
+    sorted.forEach(([v], i) => out.set(v, sorted.length === 1 ? 0.5 : i / last));
+  }
+  return out;
+}
+
+/** 1 for a brand-new account, fading as you Plus / Save / Iss (½ after 3, ¼ after 9). */
+export const coldness = (engagedCount) => 1 / (1 + Math.max(0, engagedCount) / 3);
 
 /** 0…1 saturating match between a video's tags and the user's tag affinity. */
 export function tagMatch(video, tagAffinity, scale) {
@@ -99,16 +154,27 @@ export function scoreVideos(videos, ctx) {
   const totalAffinity = tagValues.reduce((a, b) => a + b, 0);
   // Scale grows with the user's history so one Plus doesn't dominate forever.
   const scale = Math.max(4, totalAffinity / Math.max(1, Math.sqrt(tagValues.length || 1)));
+  const wordValues = Object.values(affinity.words || {});
+  const totalWords = wordValues.reduce((a, b) => a + b, 0);
+  const wordScale = Math.max(3, totalWords / Math.max(1, Math.sqrt(wordValues.length || 1)) / 2);
+  const df = wordValues.length ? wordCounts(videos) : new Map();
+  const n = videos.length;
+  // New here: the most-watched videos lead. Each Plus / Save / Iss hands weight to your taste.
+  const cold = coldness(engaged.size);
+  const popWeight = 0.25 + 1.0 * cold;
+  const within = popularityWithinKind(videos);
 
   return videos.map((v) => {
-    const match = tagMatch(v, affinity.tags, scale);
+    const tagM = tagMatch(v, affinity.tags, scale);
+    const wordM = wordValues.length ? wordMatch(v, affinity.words, wordScale, df, n) : 0;
+    const match = 1 - (1 - tagM) * (1 - 0.9 * wordM);
     const ck = creatorKey(v.creator);
     const secored = secoredCreators.has(ck);
     const creatorAff = affinity.creators[ck] || 0;
     const reposters = friendRepostMap.get(v.id) || [];
 
     const ageDays = Math.max(0, (now - new Date(v.created_at || now).getTime()) / 864e5);
-    const popularity = Math.log10(1 + Math.max(0, v.score || 0)) / 5; // ~0…0.6
+    const popularity = 0.4 * Math.min(1, popularityOf(v)) + 0.6 * (within.get(v) ?? 0.5);
     const recency = Math.exp(-ageDays / 21) * 0.15;
     const jitter = rand() * 0.12;
 
@@ -116,7 +182,7 @@ export function scoreVideos(videos, ctx) {
       1.2 * match +
       (secored ? SECORE_BOOST : 0) +
       (creatorAff / (creatorAff + 12)) * 0.3 +
-      0.25 * popularity +
+      popWeight * popularity +
       recency +
       (reposters.length ? FRIEND_BOOST : 0) +
       jitter;
@@ -124,7 +190,7 @@ export function scoreVideos(videos, ctx) {
     if (seen.has(v.id)) personal *= SEEN_PENALTY;
     if (engaged.has(v.id)) personal *= ENGAGED_PENALTY;
 
-    return { video: v, personal, match, secored, reposters, popularity, jitter };
+    return { video: v, personal, match, secored, reposters, popularity, jitter, cold };
   });
 }
 
@@ -180,7 +246,8 @@ export function rankForYou({
 
   const fresh = scored
     .filter((s) => s.match < FRESH_MAX_MATCH && !s.secored && !seen.has(s.video.id) && !engaged.has(s.video.id))
-    .map((s) => ({ ...s, d: 0.6 * s.popularity + rand() })) // mostly random, nudged by global popularity
+    // mostly random, nudged by global popularity (strongly, while you're new)
+    .map((s) => ({ ...s, d: (0.6 + 1.4 * s.cold) * s.popularity + rand() }))
     .sort((a, b) => b.d - a.d);
 
   // ── Interleave with a smooth "credit" scheduler ───────────

@@ -63,6 +63,16 @@ export const cloudApi = {
     return mine;
   },
 
+  /** Settings that follow your account ("Choose"). */
+  async loadPrefs() {
+    return (await stateOrEmpty()).prefs || {};
+  },
+  async savePrefs(prefs) {
+    const r = await cloud('set_prefs', prefs);
+    if (statePromise) statePromise = statePromise.then((st) => ({ ...st, prefs: r.prefs }));
+    return r.prefs;
+  },
+
   async loadAffinity() {
     throw new Error('built on the device'); // SpectaxContext rebuilds it from loadMine + the catalog
   },

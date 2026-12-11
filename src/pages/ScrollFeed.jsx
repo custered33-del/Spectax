@@ -15,6 +15,8 @@ import { creatorKey, platformLabel } from '../lib/platforms.js';
 import { channelPath } from '../lib/liveApi.js';
 import { compact } from '../lib/format.js';
 import { setNowPlaying } from '../lib/nowPlaying.js';
+import { onFeedJump, takeFeedJump } from '../lib/feedJump.js';
+import { hasVerticalSource } from '../lib/sources.js';
 
 const BATCH = 12;
 const RENDER_WINDOW = 3; // slides further than this from the active one render as empty shells
@@ -32,7 +34,7 @@ const SETTLE_MS = 110;
  * to the exact Short you left.
  */
 export default function ScrollFeed({ visible = true }) {
-  const { ready, buildFeed, tasteVersion, videos, toggle, mine } = useSpectax();
+  const { ready, buildFeed, tasteVersion, videos, toggle, mine, sources, setSource, allowed } = useSpectax();
   const { muted, setMuted, toggleMuted, full, setFull, toast } = useUI();
   const [everVisible, setEverVisible] = useState(visible);
   const [queue, setQueue] = useState([]);
@@ -52,6 +54,11 @@ export default function ScrollFeed({ visible = true }) {
   activeRef.current = active;
   const settledRef = useRef(settled);
   settledRef.current = settled;
+  const allowedRef = useRef(allowed);
+  allowedRef.current = allowed;
+  const [jumpTo, setJumpTo] = useState(null);
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
 
   useEffect(() => {
     if (visible) setEverVisible(true);
@@ -101,14 +108,50 @@ export default function ScrollFeed({ visible = true }) {
     const t = setTimeout(() => {
       setQueue((q) => {
         if (!q.length) return q;
-        const keep = q.slice(0, Math.max(activeRef.current, settledRef.current) + 2);
-        // Everything you've already passed stays out; the unseen rest is re-ranked
-        const recent = keep.slice(-8).map((i) => i.video);
-        return [...keep, ...makeBatchRef.current(new Set(keep.map((i) => i.video.id)), recent)];
+        const now = Math.max(activeRef.current, settledRef.current);
+        const ok = (i) => allowedRef.current(i.video);
+        // What you're on stays; the next slide stays unless "Choose" just turned it off;
+        // Shorts you picked from a list stay in order; the unseen rest is re-ranked
+        const keep = [...q.slice(0, now + 1), ...q.slice(now + 1, now + 2).filter(ok)];
+        const picked = q.slice(now + 2).filter((i) => i.pinned && ok(i));
+        const recent = [...keep, ...picked].slice(-8).map((i) => i.video);
+        const ranked = makeBatchRef.current(new Set([...keep, ...picked].map((i) => i.video.id)), recent);
+        return [...keep, ...picked, ...ranked];
       });
     }, 500);
     return () => clearTimeout(t);
   }, [tasteVersion]);
+
+  // A Short / TikTok tapped somewhere else (Explore, search, a channel, Saved):
+  // it plays next, straight away, then the ones beside it, then your For You feed
+  useEffect(() => {
+    const apply = () => {
+      const j = takeFeedJump();
+      if (!j) return;
+      batchNo.current += 1;
+      const n = batchNo.current;
+      const items = j.videos.map((video) => ({ video, reason: 'picked', repostedBy: [], key: `${video.id}:p${n}`, pinned: true }));
+      const ids = new Set(items.map((i) => i.video.id));
+      const at = queueRef.current.length ? activeRef.current + 1 : 0;
+      setQueue((q) => [...q.slice(0, at), ...items, ...q.slice(at).filter((i) => !ids.has(i.video.id))]);
+      setJumpTo(at);
+    };
+    apply();
+    return onFeedJump(apply);
+  }, []);
+  useLayoutEffect(() => {
+    if (jumpTo == null) return;
+    const el = containerRef.current;
+    if (!el) return;
+    el.scrollTop = jumpTo * el.clientHeight;
+    activeRef.current = jumpTo;
+    settledRef.current = jumpTo;
+    setActive(jumpTo);
+    setSettled(jumpTo);
+    setPaused(false);
+    setTtMuted(false);
+    setJumpTo(null);
+  }, [jumpTo, queue]);
 
   // The stage follows the slide it belongs to while you drag
   const placeStage = useCallback(() => {
@@ -220,7 +263,28 @@ export default function ScrollFeed({ visible = true }) {
     if (!full) toast('Full screen. Tap to pause and see the buttons.', { ms: 3200 });
   };
 
-  if (ready && shortCount === 0) {
+  const picksAhead = queue.slice(active).some((i) => i.pinned);
+  if (ready && !hasVerticalSource(sources) && !picksAhead) {
+    return (
+      <div className={`absolute inset-0 grid place-items-center px-10 text-center ${visible ? '' : 'invisible'}`}>
+        <TopSwitcher />
+        <div className="space-y-4">
+          <p className="text-lg font-semibold">TikTok and Shorts are off</p>
+          <p className="text-sm text-dim">You turned them off in Choose. Turn one back on to swipe here, or watch videos in Explore.</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={() => setSource('tiktok', true)} className="h-11 rounded-full bg-white px-5 text-sm font-semibold text-black">
+              Turn on TikTok
+            </button>
+            <button type="button" onClick={() => setSource('shorts', true)} className="h-11 rounded-full px-5 text-sm font-semibold hairline">
+              Turn on Shorts
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (ready && shortCount === 0 && !picksAhead) {
     return (
       <div className={`absolute inset-0 grid place-items-center px-10 text-center ${visible ? '' : 'invisible'}`}>
         <TopSwitcher />
@@ -273,6 +337,7 @@ export default function ScrollFeed({ visible = true }) {
               key={item.key}
               item={item}
               active={i === active}
+              warm={visible && i === active + 1}
               settledHere={i === settled && i === active}
               render={Math.abs(i - active) <= RENDER_WINDOW}
               visible={visible}
@@ -337,7 +402,7 @@ export default function ScrollFeed({ visible = true }) {
 }
 
 function ScrollSlide({
-  item, active, settledHere, render, visible, revealed, stagePlaying, stageError, needsGesture,
+  item, active, warm, settledHere, render, visible, revealed, stagePlaying, stageError, needsGesture,
   muted, paused, bare, full, ttRef, onTtMute, onSkip, onTap, onDoubleTap,
 }) {
   const { video, reason, repostedBy } = item;
@@ -378,8 +443,8 @@ function ScrollSlide({
     if (ttPlaying) setTtGesture(false);
   }, [ttPlaying]);
   // Our own cover whenever a TikTok isn't playing: TikTok's paused / stopped
-  // screens ("More videos on TikTok") never show
-  const ttCover = isTikTok && active && ttPlaying !== true && !ttFailed;
+  // screens ("More videos on TikTok") never show, nor the next one loading early
+  const ttCover = isTikTok && !ttFailed && (!active || ttPlaying !== true);
 
   const failed = stageError != null || ttFailed;
   // A TikTok that won't play here: move on by itself, like YouTube ones do
@@ -427,11 +492,11 @@ function ScrollSlide({
             )}
           </div>
 
-          {isTikTok && active && !ttFailed && (
+          {isTikTok && (active || warm) && !ttFailed && (
             <TikTokPlayer
               ref={ttRef}
               video={video}
-              active={visible && !paused}
+              active={active && visible && !paused}
               muted={muted}
               variant="feed"
               onPlayState={setTtPlaying}

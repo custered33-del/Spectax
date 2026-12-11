@@ -4,7 +4,9 @@
 It's a mobile-first PWA built with React (Vite), Tailwind CSS v4 and Supabase (free tier).
 
 - **Scroll view:** full-screen snap feed of **real YouTube Shorts and TikToks** (over a thousand, refreshed every 3 hours). Plays with sound; tap to pause, double-tap to Plus. Tap the caption to open a drawer with the platform, creator, tags, a **Secore** button and *why you're seeing this*.
-- **Grid view:** a *Shorts for you* shelf, long-form YouTube, Twitch channels, VODs and clips, and Trending. Tapping a card opens a distraction-free player with the same actions.
+- **Grid view (Explore):** a *Shorts for you* shelf, long-form YouTube, Twitch channels, VODs and clips, and Trending. Shorts and TikToks are always shown in their real 9:16 shape, and tapping one plays it full screen in the swipe feed, followed by the ones next to it. Tapping a normal video opens a distraction-free player with the same actions.
+- **Choose (Settings):** switch TikTok, YouTube Shorts, YouTube videos and Twitch on or off. What's off leaves the feeds, Explore and search (your Saved stays). With an account, the choice follows you to every device.
+- **Learns what you like:** a new account starts with the most-watched videos. After a couple of Plus on one kind of thing (3D printing, planes, Sonic…) the feed leans that way, and Spectax searches YouTube and TikTok for more of it by itself.
 - **Spectax actions:** `+` **Plus** (like) · `×` **Save** (private) · `=` **Iss** (repost to your profile and Friends) · 💬 **Comments** (live) · **Secore** (follow a creator or a person).
 - **Friends:** when two people Secore each other they become Friends. Friends' Iss reposts nudge your For You feed and appear as *"Reposted (Iss) by @friend"*.
 - **Everything comes in by itself:** no links to paste. Every 3 hours a scraper pulls the newest videos from about 85 hand-picked YouTube channels, plus channels it **finds by itself** by searching YouTube for ~100 topics (remembered from run to run, up to 1,200), and 116 TikTok creators. The catalog grows with every run.
@@ -79,6 +81,9 @@ spectax/
     ├── main.jsx · App.jsx · index.css (design tokens)
     ├── lib/
     │   ├── ranking.js            # ★ friend-weighted For You algorithm (70/15/15)
+    │   ├── topics.js             # what a video is about (title words, tags) and your recurring topic
+    │   ├── sources.js            # Choose: TikTok / Shorts / YouTube / Twitch on or off
+    │   ├── feedJump.js           # opens a Short tapped anywhere in the swipe feed
     │   ├── platforms.js          # URL → platform/format/embed detection
     │   ├── catalog.js            # loads catalog.json first, the other parts right after
     │   ├── catalogRows.js        # compact rows (links rebuilt from ids)
@@ -158,7 +163,7 @@ Accounts are part of the Cloudflare Worker (`server/accounts.mjs`), stored in a 
 - **Sign up / sign in:** username + password. The password is stretched on the device (PBKDF2-SHA-256, 150,000 rounds) and only that result is sent; the server stores a salted hash of it. Sign-in tries are limited (10 per 15 minutes per username).
 - **Sessions:** one random token per device; the server keeps only its hash. *Profile → Link a device* lists every device with **Sign out**. Changing the password signs out every other device.
 - **Link a TV or new device:** on the new device choose *Link it with a code*. It shows 6 characters for 10 minutes and checks every few seconds. Type them on a signed-in device under *Profile → Link a device*; the new device signs itself in.
-- **Synced:** Plus, Save, Iss, views (the newest 3,000), Secores (creators and people), profile, comments. Videos you act on travel with you, so a Save on the phone appears on the TV.
+- **Synced:** Plus, Save, Iss, views (the newest 3,000), Secores (creators and people), profile, comments, and the *Choose* settings. Videos you act on travel with you, so a Save on the phone appears on the TV.
 - **Friends:** search usernames on the Friends tab; mutual Secores are Friends, and their Iss reposts show up there.
 - **Run it locally:** `npm run api` keeps accounts in `.data/accounts.db` (`ACCOUNTS_DB=:memory:` for a throwaway one).
 
@@ -269,8 +274,10 @@ This pulls YouTube's *mostPopular* chart (videos of 60 seconds or less are filed
 
 See [`src/lib/ranking.js`](src/lib/ranking.js). It runs on the client and is unit-tested.
 
-1. **Signals:** your tag affinity is the sum of interaction weights per tag (watch >5 s = +1, Plus = +3, Save = +4, Iss = +5). It comes from the `get_affinity()` RPC and is updated optimistically on every tap.
-2. **Scoring each video:** a saturating tag match, plus a big boost for **Secored** creators, plus creator affinity, global popularity (`score`), recency and a slight **Friend-Iss boost**. A little seeded jitter keeps it fresh. Videos you've watched or engaged with sink, but they don't disappear.
+1. **Signals:** your affinity is the sum of interaction weights (watch >5 s = +1, Plus = +3, Save = +4, Iss = +5) per tag, per creator and per **title word** ([`src/lib/topics.js`](src/lib/topics.js): stop words dropped, light stemming so *printing* / *printed* meet at *print*). It's built on the device and updated on every tap.
+2. **Scoring each video:** a saturating match on tags and title words (rare words count most, words every video has count for nothing), plus a big boost for **Secored** creators, creator affinity, popularity, recency and a slight **Friend-Iss boost**. A little seeded jitter keeps it fresh. Videos you've watched or engaged with sink, but they don't disappear.
+   - **Popular first, then your direction:** popularity is measured against videos of the same kind (TikToks with TikToks, Shorts with Shorts), and its weight starts high for a new account and fades with every Plus / Save / Iss (half after 3, a quarter after 9), handing the weight to your taste.
+   - **Digging:** when the same topic turns up in at least two videos you engaged with, Spectax searches for it live (YouTube videos, Shorts and TikTok accounts, only the kinds you have on in *Choose*), adds what it finds and re-ranks. Each topic is looked up at most once every 6 hours, and never more than one topic every 2 minutes.
 3. **Three pools:**
    - **Personalised and Secored**
    - **Friend Iss:** videos your Friends reposted, ranked by how many Friends reposted them

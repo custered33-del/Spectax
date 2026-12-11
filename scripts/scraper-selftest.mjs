@@ -140,6 +140,8 @@ if (API_URL) {
     (p.status === 404 ? say : warn)('live accounts profile', `HTTP ${p.status} for a username that doesn't exist (want 404) in ${p.ms} ms`);
     const m = await acct('me', {});
     (m.status === 401 ? say : warn)('live accounts sign-in check', `HTTP ${m.status} without a session (want 401)`);
+    const c = await acct('set_prefs', { sources: { twitch: false } });
+    (c.status === 401 ? say : warn)('live accounts Choose settings', `HTTP ${c.status} without a session (want 401: the action exists and is protected)`);
   } catch (err) {
     warn('live accounts', `failed: ${err?.message || err}`);
   }

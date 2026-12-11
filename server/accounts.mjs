@@ -72,6 +72,27 @@ export function migrate(db) {
   db.run(`CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL)`);
   db.run('CREATE INDEX IF NOT EXISTS comments_video ON comments(video_id, created)');
+  db.run('CREATE TABLE IF NOT EXISTS prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+}
+
+/** Settings that follow you to every device. Only known keys, only true/false. */
+const SOURCE_KEYS = ['tiktok', 'shorts', 'youtube', 'twitch'];
+export function cleanPrefs(p) {
+  const out = {};
+  if (p && typeof p.sources === 'object' && p.sources) {
+    const s = {};
+    for (const k of SOURCE_KEYS) if (typeof p.sources[k] === 'boolean') s[k] = p.sources[k];
+    if (Object.keys(s).length && !SOURCE_KEYS.every((k) => s[k] === false)) out.sources = s; // never all off
+  }
+  return out;
+}
+function prefsOf(db, userId) {
+  const r = db.get('SELECT data FROM prefs WHERE user_id = ?', userId);
+  try {
+    return r ? cleanPrefs(JSON.parse(r.data)) : {};
+  } catch {
+    return {};
+  }
 }
 
 // ── Shapes ────────────────────────────────────────────────
@@ -214,6 +235,7 @@ export async function run(db, action, input = {}, { token, now = Date.now() } = 
         'DELETE FROM interactions WHERE user_id = ?',
         'DELETE FROM secores WHERE follower = ? OR target = ?',
         'DELETE FROM comments WHERE user_id = ?',
+        'DELETE FROM prefs WHERE user_id = ?',
         'DELETE FROM users WHERE id = ?',
       ])
         db.run(sql, ...(sql.includes('OR') ? [me.id, me.id] : [me.id]));
@@ -273,7 +295,13 @@ export async function run(db, action, input = {}, { token, now = Date.now() } = 
         interactions: rows.map((r) => ({ video_id: r.video_id, type: r.type, created_at: iso(r.created) })),
         secores: sec.map((r) => (RX.id.test(r.target) ? { target_user_id: r.target } : { creator_key: r.target.slice(2) })),
         videos: videoRows(db, keep),
+        prefs: prefsOf(db, me.id),
       });
+    }
+    case 'set_prefs': {
+      const next = { ...prefsOf(db, me.id), ...cleanPrefs(input) };
+      db.run('INSERT INTO prefs (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data', me.id, JSON.stringify(next));
+      return out(200, { prefs: next });
     }
     case 'interaction': {
       const type = input.type;
@@ -428,7 +456,7 @@ export async function run(db, action, input = {}, { token, now = Date.now() } = 
 
 export const ACTIONS = new Set([
   ...PUBLIC,
-  'me', 'logout', 'password', 'delete_account', 'devices', 'device_remove', 'link_approve', 'state', 'interaction', 'secore', 'import_local',
+  'me', 'logout', 'password', 'delete_account', 'devices', 'device_remove', 'link_approve', 'state', 'interaction', 'secore', 'import_local', 'set_prefs',
   'friends', 'friend_reposts', 'update_profile', 'add_comment', 'delete_comment',
 ]);
 

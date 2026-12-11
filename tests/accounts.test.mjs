@@ -172,3 +172,23 @@ test('the API sends account calls to the accounts store, POST only', async () =>
   assert.equal((await handle({ method: 'POST', path: '/u/signup', body: 'bad' }, env, { accounts })).status, 400);
   _reset();
 });
+
+test('Choose settings follow the account to every device, only known on/off values kept', async () => {
+  const db = freshDb();
+  const a = await run(db, 'signup', { username: 'choosy', name: 'C', pass: P('c'), device: 'iPhone', kind: 'phone' });
+  const token = a.body.token;
+  assert.deepEqual((await run(db, 'state', {}, { token })).body.prefs, {});
+  const r = await run(db, 'set_prefs', { sources: { shorts: false, twitch: false, hack: true, youtube: 'yes' } }, { token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.prefs, { sources: { shorts: false, twitch: false } });
+  // Another device, same account
+  const b = await run(db, 'login', { username: 'choosy', pass: P('c'), device: 'TV', kind: 'tv' });
+  assert.deepEqual((await run(db, 'state', {}, { token: b.body.token })).body.prefs, { sources: { shorts: false, twitch: false } });
+  // Everything off isn't kept (the app always keeps one on)
+  await run(db, 'set_prefs', { sources: { tiktok: false, shorts: false, youtube: false, twitch: false } }, { token });
+  assert.deepEqual((await run(db, 'state', {}, { token })).body.prefs.sources, { shorts: false, twitch: false });
+  assert.equal((await run(db, 'set_prefs', { sources: { tiktok: false } })).status, 401);
+  // Gone with the account
+  await run(db, 'delete_account', { pass: P('c') }, { token });
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM prefs').n, 0);
+});

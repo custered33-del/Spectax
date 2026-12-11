@@ -4,6 +4,9 @@ import { useUI } from './UIContext.jsx';
 import { getApi } from '../lib/api/index.js';
 import { WEIGHTS, buildAffinity, bumpAffinity, rankForYou } from '../lib/ranking.js';
 import { creatorKey } from '../lib/platforms.js';
+import { allowedBy, loadSources, normalizeSources, storeSources } from '../lib/sources.js';
+import { pickTopic, wordCounts } from '../lib/topics.js';
+import { live as liveSearch, liveEnabled } from '../lib/liveApi.js';
 
 /**
  * The Spectax store: catalogue, the user's taste signals, social graph,
@@ -29,6 +32,19 @@ function loadHidden() {
   }
 }
 
+// Going to find more of your topic: once per topic every few hours, and not too often overall
+const DUG_KEY = 'spectax:dug';
+const DIG_TOPIC_MS = 6 * 60 * 60 * 1000;
+const DIG_GAP_MS = 2 * 60 * 1000;
+function loadDug() {
+  try {
+    const d = JSON.parse(localStorage.getItem(DUG_KEY) || '{}');
+    return d && typeof d === 'object' ? d : {};
+  } catch {
+    return {};
+  }
+}
+
 const ACTION_COPY = {
   plus: ['Plus’d — more like this', 'Removed Plus'],
   save: ['Saved to your collection', 'Removed from Saved'],
@@ -50,11 +66,12 @@ export function SpectaxProvider({ children }) {
   const [friendReposts, setFriendReposts] = useState([]);
   const [tasteVersion, setTasteVersion] = useState(0); // bumps when the algorithm should re-rank
   const [hiddenCreators, setHiddenCreators] = useState(loadHidden);
+  const [sources, setSources] = useState(loadSources); // "Choose": TikTok / Shorts / YouTube / Twitch on or off
   const sessionSeed = useRef(Math.floor(Math.random() * 1e9));
 
   // Latest state for async callbacks
   const live = useRef({});
-  live.current = { mine, secores, videos };
+  live.current = { mine, secores, videos, sources };
 
   // ── Load everything for the signed-in user ──────────────
   const loadSocial = useCallback(async () => {
@@ -100,12 +117,21 @@ export function SpectaxProvider({ children }) {
           const list = ['view', 'plus', 'save', 'iss'].flatMap((type) => [...m[type]].map((video_id) => ({ video_id, type })));
           aff = buildAffinity(list, byId);
         }
+        const prefs = api.loadPrefs ? await api.loadPrefs().catch(() => null) : null;
         if (cancelled) return;
+        if (prefs?.sources) {
+          const next = normalizeSources(prefs.sources);
+          setSources(next);
+          storeSources(next);
+        }
         setVideos(vids);
         setMine(m);
         setSecores(s);
         setAffinity(aff);
-        await loadSocial();
+        // Friends load alongside: the first video doesn't wait for them
+        loadSocial()
+          .then((f) => !cancelled && f?.length && setTasteVersion((x) => x + 1))
+          .catch((err) => err?.status !== 401 && console.warn('friends', err));
       } catch (err) {
         if (err?.status === 401) return; // signed out on this device: the opening page takes over
         console.error(err);
@@ -142,7 +168,9 @@ export function SpectaxProvider({ children }) {
   }, [ready, api]);
 
   // ── Derived ─────────────────────────────────────────────
-  const videosById = useMemo(() => new Map(videos.map((v) => [v.id, v])), [videos]);
+  const videosById = useMemo(() => new Map(videos.map((v) => [v.id, v])), [videos]); // everything, for links and Saved
+  const allowed = useMemo(() => allowedBy(sources), [sources]);
+  const shown = useMemo(() => videos.filter(allowed), [videos, allowed]); // what "Choose" lets through
 
   const friendRepostMap = useMemo(() => {
     const map = new Map();
@@ -160,7 +188,7 @@ export function SpectaxProvider({ children }) {
   const buildFeed = useCallback(
     ({ format = 'short', limit = 20, exclude = new Set(), seedOffset = 0, recent = [] } = {}) =>
       rankForYou({
-        videos: videos.filter(
+        videos: shown.filter(
           (v) => (format === 'all' || v.format === format) && !hiddenCreators.has(creatorKey(v.creator)),
         ),
         affinity,
@@ -173,7 +201,26 @@ export function SpectaxProvider({ children }) {
         seed: sessionSeed.current + seedOffset,
         recent,
       }),
-    [videos, affinity, secores.creators, friendReposts, mine.view, engaged, hiddenCreators],
+    [shown, affinity, secores.creators, friendReposts, mine.view, engaged, hiddenCreators],
+  );
+
+  /** "Choose": turn one source on or off. At least one always stays on. */
+  const setSource = useCallback(
+    (id, on) => {
+      if (sources[id] === on) return;
+      const next = { ...sources, [id]: on };
+      if (!Object.values(next).some(Boolean)) {
+        toast('Keep at least one on', { tone: 'error' });
+        return;
+      }
+      setSources(next);
+      storeSources(next);
+      setTasteVersion((x) => x + 1);
+      api.savePrefs?.({ sources: next }).catch(() => {
+        /* saved on this device; the account copy catches up next time */
+      });
+    },
+    [sources, api, toast],
   );
 
   /** "Not interested": keeps a creator out of your feeds (remembered on this device). */
@@ -316,6 +363,61 @@ export function SpectaxProvider({ children }) {
     [api],
   );
 
+  // ── Topic digging ───────────────────────────────────────
+  // After a couple of Plus / Save / Iss on the same kind of thing (3D printing,
+  // planes, Sonic…), go and find more of it: YouTube videos and Shorts, and
+  // TikToks from accounts about it. They join the catalog, and the algorithm
+  // (which now leans that way) brings them up in the feed.
+  const lastDig = useRef(0);
+  const engagedCount = engaged.size;
+  useEffect(() => {
+    if (!ready || !liveEnabled || engagedCount < 2) return undefined;
+    const t = setTimeout(async () => {
+      if (Date.now() - lastDig.current < DIG_GAP_MS) return;
+      const { mine: m, videos: all } = live.current;
+      const byId = new Map(all.map((v) => [v.id, v]));
+      const recentIds = ['plus', 'save', 'iss']
+        // (no date yet = tapped this session = newest)
+        .flatMap((type) => [...m[type]].map((id) => ({ id, at: m.at?.[`${type}:${id}`] || '9999' })))
+        .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      const seen = new Set();
+      const recent = [];
+      for (const { id } of recentIds) {
+        const v = byId.get(id);
+        if (v && !seen.has(id) && seen.add(id)) recent.push(v);
+      }
+      const dug = loadDug();
+      const skip = new Set(Object.keys(dug).filter((k) => Date.now() - dug[k] < DIG_TOPIC_MS));
+      const topic = pickTopic(recent, { df: wordCounts(all), n: all.length, skip });
+      if (!topic) return;
+      lastDig.current = Date.now();
+      try {
+        localStorage.setItem(DUG_KEY, JSON.stringify({ ...dug, [topic.key]: Date.now() }));
+      } catch {
+        /* private mode */
+      }
+      const src = live.current.sources;
+      const asks = [
+        src.youtube && liveSearch.search(topic.query),
+        src.shorts && liveSearch.search(topic.query, { type: 'shorts' }),
+        src.tiktok && liveSearch.accounts(topic.query),
+      ].filter(Boolean);
+      const got = await Promise.allSettled(asks);
+      const rows = got.flatMap((r) => (r.status === 'fulfilled' ? r.value.videos : [])).filter(allowedBy(src));
+      if (!rows.length) return;
+      try {
+        const { added } = await importVideos(rows);
+        if (added > 0) {
+          setTasteVersion((x) => x + 1);
+          toast(`Finding you more “${topic.query}”`);
+        }
+      } catch {
+        /* best effort */
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [ready, engagedCount, importVideos, toast]);
+
   const bumpCommentCount = useCallback((videoId, delta) => {
     setVideos((vs) =>
       vs.map((v) => (v.id === videoId ? { ...v, comment_count: Math.max(0, (v.comment_count || 0) + delta) } : v)),
@@ -327,8 +429,12 @@ export function SpectaxProvider({ children }) {
       api,
       uid,
       ready,
-      videos,
+      videos: shown,
+      allVideos: videos,
       videosById,
+      sources,
+      setSource,
+      allowed,
       mine,
       engaged,
       affinity,
@@ -350,7 +456,7 @@ export function SpectaxProvider({ children }) {
       bumpCommentCount,
     }),
     [
-      api, uid, ready, videos, videosById, mine, engaged, affinity, secores, friends, friendReposts,
+      api, uid, ready, shown, videos, videosById, sources, setSource, allowed, mine, engaged, affinity, secores, friends, friendReposts,
       friendRepostMap, tasteVersion, buildFeed, toggle, trackView, toggleSecoreCreator, toggleSecoreUser,
       fetchVideo, importVideos, hiddenCreators, hideCreator, loadSocial, bumpCommentCount,
     ],

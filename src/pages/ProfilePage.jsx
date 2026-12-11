@@ -5,10 +5,11 @@ import { useSpectax } from '../context/SpectaxContext.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import Avatar from '../components/Avatar.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
-import VideoCard from '../components/VideoCard.jsx';
+import VideoSections from '../components/VideoSections.jsx';
 import BottomSheet from '../components/BottomSheet.jsx';
 import DevicesSheet, { DeviceIcon } from '../components/DevicesSheet.jsx';
 import GetApps from '../components/GetApps.jsx';
+import ChooseSources from '../components/ChooseSources.jsx';
 import { PersonRow } from './FriendsFeed.jsx';
 import { BackIcon, MoreIcon, SaveIcon, IssIcon, SearchIcon, GoogleIcon } from '../components/icons.jsx';
 import { resetLocalDb } from '../lib/api/localApi.js';
@@ -209,10 +210,8 @@ const Stat = ({ label, value, onClick }) => (
 function VideoGrid({ videos, empty }) {
   if (!videos.length) return <p className="mx-auto max-w-64 px-4 py-14 text-center text-sm leading-relaxed text-dim">{empty}</p>;
   return (
-    <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5">
-      {videos.map((v) => (
-        <VideoCard key={v.id} video={v} />
-      ))}
+    <div className="-m-3">
+      <VideoSections videos={videos} layout="grid" />
     </div>
   );
 }
@@ -374,7 +373,7 @@ function GuestUpgrade() {
 
 function SettingsSheet({ open, onClose, onDevices }) {
   const auth = useAuth();
-  const { api, uid, hiddenCreators, hideCreator, videos } = useSpectax();
+  const { api, uid, hiddenCreators, hideCreator, allVideos } = useSpectax();
   const { toast } = useUI();
   const [form, setForm] = useState({ username: '', display_name: '', bio: '' });
   const [password, setPassword] = useState('');
@@ -416,6 +415,8 @@ function SettingsSheet({ open, onClose, onDevices }) {
   return (
     <BottomSheet open={open} onClose={onClose} title="Settings">
       <div className="space-y-6 overflow-y-auto px-5 pt-2 pb-6">
+        <ChooseSources />
+
         <form onSubmit={save} className="space-y-3">
           <input className={field} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="username" aria-label="Username" />
           <input className={field} value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} placeholder="Display name" aria-label="Display name" />
@@ -468,7 +469,7 @@ function SettingsSheet({ open, onClose, onDevices }) {
         <GetApps />
 
         {hiddenCreators.size > 0 && (
-          <HiddenCreators keys={hiddenCreators} videos={videos} onShow={(name) => hideCreator(name, false)} />
+          <HiddenCreators keys={hiddenCreators} videos={allVideos} onShow={(name) => hideCreator(name, false)} />
         )}
 
         <div className="space-y-2">

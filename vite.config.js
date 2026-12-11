@@ -30,7 +30,7 @@ export default defineConfig({
             handler: 'NetworkFirst',
             options: {
               cacheName: 'spectax-catalog',
-              networkTimeoutSeconds: 4,
+              networkTimeoutSeconds: 2, // slow network: start from the saved copy, the fresh one comes next time
               cacheableResponse: { statuses: [200] },
             },
           },

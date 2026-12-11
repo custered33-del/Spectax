@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import VideoCard from './VideoCard.jsx';
+import VideoSections, { SHORT_GRID, ShortShelf } from './VideoSections.jsx';
 import ChannelChip from './ChannelChip.jsx';
 import { useAddChannels } from '../hooks/useAddChannels.js';
 import { live, liveEnabled } from '../lib/liveApi.js';
@@ -31,7 +32,7 @@ function mergeChannels(have, incoming) {
  * closest-named accounts. Scrolling down keeps loading more.
  */
 export default function SearchResults({ query }) {
-  const { videos, importVideos } = useSpectax();
+  const { videos, importVideos, allowed } = useSpectax();
   const [res, setRes] = useState(idle);
   const [deep, setDeep] = useState({ q: '', busy: false, accounts: 0 });
   const [loadingMore, setLoadingMore] = useState(false);
@@ -190,14 +191,14 @@ export default function SearchResults({ query }) {
   const merged = useMemo(() => {
     const seen = new Set();
     const out = [];
-    for (const v of [...res.videos, ...local]) if (!seen.has(v.id) && seen.add(v.id)) out.push(v);
+    for (const v of [...res.videos, ...local]) if (allowed(v) && !seen.has(v.id) && seen.add(v.id)) out.push(v);
     return out;
-  }, [res.videos, local]);
+  }, [res.videos, local, allowed]);
 
   const relatedOnly = useMemo(() => {
     const seen = new Set(merged.map((v) => v.id));
-    return res.related.filter((v) => !seen.has(v.id));
-  }, [res.related, merged]);
+    return res.related.filter((v) => allowed(v) && !seen.has(v.id));
+  }, [res.related, merged, allowed]);
 
   const shorts = merged.filter((v) => v.format === 'short');
   const longs = merged.filter((v) => v.format === 'long');
@@ -255,18 +256,19 @@ export default function SearchResults({ query }) {
         </section>
       )}
 
-      {shorts.length > 0 && (
-        <section className="pt-5">
-          <h2 className="px-4 pb-2.5 text-[13px] font-semibold tracking-tight">Shorts & TikToks</h2>
-          <div className="flex gap-2.5 overflow-x-auto px-3 no-scrollbar">
-            {shorts.map((v) => (
-              <div key={v.id} className="w-[31%] shrink-0 @2xl:w-[19%] @5xl:w-[14%]">
-                <VideoCard video={v} variant="short" />
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      {shorts.length > 0 &&
+        (longs.length > 0 ? (
+          <ShortShelf videos={shorts} title="Shorts & TikToks" max={60} />
+        ) : (
+          <section className="pt-5">
+            <h2 className="px-4 text-[13px] font-semibold tracking-tight">Shorts & TikToks</h2>
+            <div className={SHORT_GRID}>
+              {shorts.map((v) => (
+                <VideoCard key={v.id} video={v} list={shorts} />
+              ))}
+            </div>
+          </section>
+        ))}
 
       {longs.length > 0 && (
         <section className="pt-5">
@@ -282,11 +284,7 @@ export default function SearchResults({ query }) {
       {relatedOnly.length > 0 && (
         <section className="pt-5">
           <h2 className="px-4 text-[13px] font-semibold tracking-tight">Related videos</h2>
-          <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
-            {relatedOnly.map((v) => (
-              <VideoCard key={v.id} video={v} />
-            ))}
-          </div>
+          <VideoSections videos={relatedOnly} shortsTitle="" videosTitle="" />
         </section>
       )}
 

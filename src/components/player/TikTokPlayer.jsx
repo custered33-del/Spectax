@@ -19,6 +19,9 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
  *  - Truth about playing: once the player has shown it reports its clock, a
  *    clock that stops moving counts as "not playing" even if TikTok never said
  *    so, so the app's cover goes over whatever TikTok shows then.
+ *  - Head start: the feed mounts the NEXT TikTok early, without autoplay and
+ *    with no commands sent (a pause before it ever played can leave TikTok's
+ *    player stuck), so it's loaded by the time you swipe to it.
  */
 const ORIGIN = 'https://www.tiktok.com';
 
@@ -58,12 +61,15 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     return () => ro.disconnect();
   }, []);
   const [reloads, setReloads] = useState(0);
+  // Mounted ahead of time (the next one in the feed): load, but don't start
+  const [startedActive] = useState(active);
+  const everActive = useRef(active);
   const latest = useRef({});
   latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall, onProgress };
   // quiet: we muted it ourselves because it wouldn't start with sound
   // waitForTap: back on TikTok's start screen, waiting for a tap on its play button
   // ticks / lastTick: how often its clock moved, and when last (to tell a stopped player from a playing one)
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0 });
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false });
   const stallTimer = useRef(null);
   const resumeTimer = useRef(null);
   const startTimer = useRef(null);
@@ -101,6 +107,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     setReady(false);
     state.current.ticks = 0;
     state.current.playing = false;
+    state.current.alive = false;
     const report = (playing) => {
       if (state.current.playing === playing) return;
       state.current.playing = playing;
@@ -122,13 +129,20 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
         }
       }
       if (!data?.['x-tiktok-player']) return;
-      clearTimeout(stallTimer.current); // the player is alive
+      state.current.alive = true;
+      clearTimeout(stallTimer.current);
       const L = latest.current;
       switch (data.type) {
         case 'onPlayerReady':
           setReady(true);
           break;
         case 'onStateChange':
+          if (data.value === 1 && !L.active && !everActive.current) {
+            // Loading ahead and it started anyway: keep it quiet and still until it's on screen
+            send('mute');
+            send('pause');
+            break;
+          }
           if (data.value === 1) {
             state.current.autoReloads = 0;
             state.current.lastTick = Date.now();
@@ -176,8 +190,6 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       }
     };
     window.addEventListener('message', onMessage);
-    // If the player never says hello (blocked / API change), let the parent offer a fallback.
-    stallTimer.current = setTimeout(() => latest.current.onStall?.(), 9000);
     return () => {
       clearTimeout(stallTimer.current);
       clearTimeout(resumeTimer.current);
@@ -187,12 +199,23 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     };
   }, [video.video_id, reloads]);
 
+  // If the player never says hello while it's the one on screen (blocked / API change),
+  // let the parent move on. A player loading ahead of time has no deadline.
+  useEffect(() => {
+    if (!active || ready) return undefined;
+    stallTimer.current = setTimeout(() => !state.current.alive && latest.current.onStall?.(), 9000);
+    return () => clearTimeout(stallTimer.current);
+  }, [active, ready, video.video_id, reloads]);
+
   useEffect(() => {
     if (!ready) return;
     if (state.current.seekOnReady > 1) {
       send('seekTo', state.current.seekOnReady);
       state.current.seekOnReady = 0;
     }
+    if (active) everActive.current = true;
+    // Loading ahead (never on screen yet): leave it alone, it hasn't started
+    if (!everActive.current) return;
     send(muted || state.current.quiet ? 'mute' : 'unMute');
     send(active ? 'play' : 'pause');
     clearTimeout(resumeTimer.current);
@@ -217,7 +240,10 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     }
   }, [ready, active, muted]);
 
-  const params = new URLSearchParams(variant === 'feed' ? FEED_PARAMS : FULL_PARAMS);
+  const params = new URLSearchParams({
+    ...(variant === 'feed' ? FEED_PARAMS : FULL_PARAMS),
+    autoplay: startedActive || reloads > 0 ? 1 : 0,
+  });
   const frame = (
     <iframe
       key={reloads}

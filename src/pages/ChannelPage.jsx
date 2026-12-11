@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import VideoCard from '../components/VideoCard.jsx';
+import { SHORT_GRID } from '../components/VideoSections.jsx';
 import ChannelChip from '../components/ChannelChip.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
 import Avatar from '../components/Avatar.jsx';
@@ -173,9 +174,9 @@ export default function ChannelPage() {
           {status === 'loading' ? 'Loading…' : `No ${shown === 'short' ? 'Shorts' : 'videos'} here yet.`}
         </p>
       ) : shown === 'short' ? (
-        <div className="grid grid-cols-3 gap-2 p-3">
+        <div className={SHORT_GRID}>
           {list.map((v) => (
-            <VideoCard key={v.id} video={v} variant="short" />
+            <VideoCard key={v.id} video={v} list={list} />
           ))}
         </div>
       ) : (

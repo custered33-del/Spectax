@@ -4,6 +4,7 @@ import { useSpectax } from '../context/SpectaxContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import TopSwitcher from '../components/TopSwitcher.jsx';
 import VideoCard from '../components/VideoCard.jsx';
+import { LONG_GRID, SHORT_GRID } from '../components/VideoSections.jsx';
 import Avatar from '../components/Avatar.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
 import { timeAgo } from '../lib/format.js';
@@ -11,7 +12,7 @@ import { SearchIcon } from '../components/icons.jsx';
 
 /** Friends filter — everything your Friends (mutual Secores) have Iss'd. */
 export default function FriendsFeed() {
-  const { ready, api, uid, friends, friendReposts, videosById, secores } = useSpectax();
+  const { ready, api, uid, friends, friendReposts, videosById, secores, allowed } = useSpectax();
   const auth = useAuth();
   const [social, setSocial] = useState({ secoredBy: [] });
   const [suggested, setSuggested] = useState([]);
@@ -54,14 +55,17 @@ export default function FriendsFeed() {
     const byVideo = new Map();
     for (const r of friendReposts) {
       const video = videosById.get(r.video_id);
-      if (!video || !r.user) continue;
+      if (!video || !r.user || !allowed(video)) continue;
       const entry = byVideo.get(r.video_id) || { video, users: [], latest: r.created_at };
       if (!entry.users.some((u) => u.id === r.user.id)) entry.users.push(r.user);
       if (r.created_at > entry.latest) entry.latest = r.created_at;
       byVideo.set(r.video_id, entry);
     }
     return [...byVideo.values()].sort((a, b) => new Date(b.latest) - new Date(a.latest));
-  }, [friendReposts, videosById]);
+  }, [friendReposts, videosById, allowed]);
+  const shortItems = items.filter((i) => i.video.format === 'short');
+  const longItems = items.filter((i) => i.video.format !== 'short');
+  const shortList = shortItems.map((i) => i.video);
 
   const secoresYou = social.secoredBy.filter((p) => !secores.users.has(p.id));
   const others = suggested.filter((p) => !secoresYou.some((s) => s.id === p.id));
@@ -114,11 +118,22 @@ export default function FriendsFeed() {
       )}
 
       {items.length > 0 ? (
-        <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
-          {items.map(({ video, users, latest }) => (
-            <VideoCard key={video.id} video={video} repostedBy={users} meta={timeAgo(latest)} />
-          ))}
-        </div>
+        <>
+          {shortItems.length > 0 && (
+            <div className={SHORT_GRID}>
+              {shortItems.map(({ video, users }) => (
+                <VideoCard key={video.id} video={video} repostedBy={users} list={shortList} />
+              ))}
+            </div>
+          )}
+          {longItems.length > 0 && (
+            <div className={LONG_GRID}>
+              {longItems.map(({ video, users, latest }) => (
+                <VideoCard key={video.id} video={video} repostedBy={users} meta={timeAgo(latest)} />
+              ))}
+            </div>
+          )}
+        </>
       ) : (
         ready && (
           <div className="px-8 pt-14 pb-6 text-center">

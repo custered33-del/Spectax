@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import VideoPlayer from '../components/player/VideoPlayer.jsx';
 import LongPlayer from '../components/player/LongPlayer.jsx';
-import TikTokWatch from '../components/player/TikTokWatch.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import { compact, timeAgo } from '../lib/format.js';
 import { ActionBar } from '../components/ActionButtons.jsx';
@@ -15,8 +14,12 @@ import { BackIcon, PlatformDot } from '../components/icons.jsx';
 import { useWatchTimer } from '../hooks/useWatchTimer.js';
 import { creatorKey, platformLabel, twitchLabel } from '../lib/platforms.js';
 import { channelPath, live, liveEnabled } from '../lib/liveApi.js';
+import { requestFeedJump } from '../lib/feedJump.js';
 
-/** Distraction-free in-app player for any video (long-form first, shorts in 9:16). */
+/**
+ * Distraction-free in-app player for long videos and Twitch. A Short or a
+ * TikTok (a shared link, say) opens in the swipe feed instead, in its real shape.
+ */
 export default function WatchPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -26,11 +29,16 @@ export default function WatchPage() {
   const [playing, setPlaying] = useState(null);
   const [related, setRelated] = useState([]);
   const video = videosById.get(id);
+  const isShort = video?.format === 'short';
+
+  useEffect(() => {
+    if (isShort && requestFeedJump([video])) navigate('/', { replace: true });
+  }, [isShort, video, navigate]);
 
   // What YouTube shows next to this video: pulled in live and added to your feed
   useEffect(() => {
     setRelated([]);
-    if (!liveEnabled || !video || video.platform !== 'youtube') return undefined;
+    if (!liveEnabled || !video || video.platform !== 'youtube' || isShort) return undefined;
     const ctrl = new AbortController();
     live
       .related(video.video_id, { signal: ctrl.signal })
@@ -96,7 +104,7 @@ export default function WatchPage() {
     );
   }
 
-  const isShort = video?.format === 'short';
+  if (isShort) return null; // on its way to the swipe feed
 
   return (
     <div data-watch-scroll className="h-full overflow-y-auto pb-safe no-scrollbar">
@@ -126,8 +134,6 @@ export default function WatchPage() {
               next={next}
               onNext={playNext}
             />
-          ) : video?.platform === 'tiktok' ? (
-            <TikTokWatch key={video.id} video={video} muted={muted} onMutedChange={setMuted} onPlayState={setPlaying} next={next} onNext={next ? playNext : undefined} />
           ) : video ? (
             <VideoPlayer video={video} active muted={false} variant="full" onPlayState={setPlaying} />
           ) : (

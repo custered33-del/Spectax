@@ -83,8 +83,11 @@ function back(navigate) {
     return true;
   }
   const home = !location.pathname.replace(import.meta.env.BASE_URL, '/').replace(/^\/+/, '');
-  if (home) return false;
-  if ((window.history.state?.idx ?? 0) > 0) window.history.back();
+  const idx = window.history.state?.idx ?? 0;
+  // On the feed with nowhere to go back to: leave the app. Came from Explore (a Short
+  // opened from there, say)? Back goes there first.
+  if (home && idx === 0) return false;
+  if (idx > 0) window.history.back();
   else navigate('/', { replace: true });
   return true;
 }

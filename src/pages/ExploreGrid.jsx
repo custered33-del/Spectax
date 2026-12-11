@@ -2,45 +2,55 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import TopSwitcher from '../components/TopSwitcher.jsx';
-import VideoCard from '../components/VideoCard.jsx';
+import VideoSections, { ShortShelf } from '../components/VideoSections.jsx';
 import SearchResults from '../components/SearchResults.jsx';
 import { SearchIcon } from '../components/icons.jsx';
 import { rankTrending } from '../lib/ranking.js';
 
-const CHIPS = [
-  { id: 'foryou', label: 'For You' },
-  { id: 'trending', label: 'Trending' },
-  { id: 'youtube', label: 'YouTube' },
-  { id: 'twitch', label: 'Twitch' },
-  { id: 'shorts', label: 'Shorts' },
-];
+/** Tabs, minus the ones "Choose" has turned off. */
+function chipsFor(sources) {
+  const vertical = sources.tiktok || sources.shorts;
+  const shortsLabel = sources.tiktok && sources.shorts ? 'Shorts & TikToks' : sources.tiktok ? 'TikToks' : 'Shorts';
+  return [
+    { id: 'foryou', label: 'For You' },
+    { id: 'trending', label: 'Trending' },
+    vertical && { id: 'shorts', label: shortsLabel },
+    sources.youtube && { id: 'youtube', label: 'YouTube' },
+    sources.twitch && { id: 'twitch', label: 'Twitch' },
+  ].filter(Boolean);
+}
 
-/** Grid View — long-form YouTube, Twitch streams/clips, and trending. */
+/** Explore: everything, each in its real shape (Shorts / TikToks 9:16, videos 16:9). */
 export default function ExploreGrid() {
-  const { ready, videos, buildFeed, affinity, friendRepostMap } = useSpectax();
-  const [chip, setChip] = useState('foryou');
+  const { ready, videos, buildFeed, affinity, friendRepostMap, sources } = useSpectax();
+  const chips = useMemo(() => chipsFor(sources), [sources]);
+  const [picked, setChip] = useState('foryou');
+  const chip = chips.some((c) => c.id === picked) ? picked : 'foryou';
   // The search lives in the address (?q=) so it's still there when you come back from a video
   const [params, setParams] = useSearchParams();
   const query = params.get('q') || '';
   const setQuery = (v) => setParams(v ? { q: v } : {}, { replace: true });
 
-  const shelf = useMemo(
-    () => (chip === 'foryou' && !query.trim() ? buildFeed({ format: 'short', limit: 12, seedOffset: 7 }).map((i) => i.video) : []),
-    [chip, query, buildFeed],
-  );
-
   const searching = query.trim().length > 0;
+  const hasLong = videos.some((v) => v.format === 'long');
+
+  const shelf = useMemo(
+    () =>
+      chip === 'foryou' && !searching && hasLong
+        ? buildFeed({ format: 'short', limit: 15, seedOffset: 7 }).map((i) => i.video)
+        : [],
+    [chip, searching, hasLong, buildFeed],
+  );
 
   const items = useMemo(() => {
     if (searching) return [];
-    const long = videos.filter((v) => v.format === 'long');
     switch (chip) {
       case 'foryou':
-        return buildFeed({ format: 'long', limit: 200 });
+        return hasLong ? buildFeed({ format: 'long', limit: 200 }) : buildFeed({ format: 'short', limit: 150, seedOffset: 7 });
       case 'trending':
         return rankTrending(videos, affinity).map((video) => ({ video }));
       case 'youtube':
-        return rankTrending(long.filter((v) => v.platform === 'youtube'), affinity).map((video) => ({ video }));
+        return rankTrending(videos.filter((v) => v.platform === 'youtube' && v.format === 'long'), affinity).map((video) => ({ video }));
       case 'twitch':
         return rankTrending(videos.filter((v) => v.platform === 'twitch'), affinity).map((video) => ({ video }));
       case 'shorts':
@@ -48,7 +58,11 @@ export default function ExploreGrid() {
       default:
         return [];
     }
-  }, [chip, searching, videos, buildFeed, affinity]);
+  }, [chip, searching, hasLong, videos, buildFeed, affinity]);
+
+  const list = useMemo(() => items.map((i) => i.video), [items]);
+  const reposted = useMemo(() => new Map(items.map((i) => [i.video.id, i.repostedBy])), [items]);
+  const repostedBy = (v) => reposted.get(v.id) ?? friendRepostMap.get(v.id);
 
   return (
     <div className="h-full overflow-y-auto pb-nav no-scrollbar">
@@ -70,7 +84,7 @@ export default function ExploreGrid() {
 
         {!query && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 no-scrollbar" role="tablist">
-            {CHIPS.map((c) => (
+            {chips.map((c) => (
               <button
                 key={c.id}
                 role="tab"
@@ -102,32 +116,14 @@ export default function ExploreGrid() {
         </div>
       ) : (
         <>
-          {shelf.length > 0 && (
-            <section className="pt-4">
-              <h2 className="px-4 pb-2.5 text-[13px] font-semibold tracking-tight">Shorts for you</h2>
-              <div className="flex gap-2.5 overflow-x-auto px-3 no-scrollbar">
-                {shelf.map((video) => (
-                  <div key={video.id} className="w-[31%] shrink-0 @2xl:w-[19%] @5xl:w-[14%]">
-                    <VideoCard video={video} variant="short" />
-                  </div>
-                ))}
-              </div>
-              <h2 className="px-4 pt-6 text-[13px] font-semibold tracking-tight">Watch</h2>
-            </section>
-          )}
-          {chip === 'shorts' ? (
-            <div className="grid grid-cols-3 gap-2 p-3">
-              {items.map(({ video }) => (
-                <VideoCard key={video.id} video={video} variant="short" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
-              {items.slice(0, 240).map(({ video, repostedBy }) => (
-                <VideoCard key={video.id} video={video} repostedBy={repostedBy ?? friendRepostMap.get(video.id)} />
-              ))}
-            </div>
-          )}
+          {shelf.length > 0 && <ShortShelf videos={shelf} title="Shorts for you" />}
+          {shelf.length > 0 && <h2 className="px-4 pt-6 text-[13px] font-semibold tracking-tight">Watch</h2>}
+          <VideoSections
+            videos={list}
+            repostedBy={repostedBy}
+            shortsTitle={chip === 'trending' ? 'Trending Shorts & TikToks' : 'Shorts & TikToks'}
+            videosTitle={chip === 'trending' ? 'Trending videos' : 'Videos'}
+          />
         </>
       )}
     </div>
