@@ -8,6 +8,7 @@ import SecoreButton from '../components/SecoreButton.jsx';
 import VideoCard from '../components/VideoCard.jsx';
 import BottomSheet from '../components/BottomSheet.jsx';
 import DevicesSheet, { DeviceIcon } from '../components/DevicesSheet.jsx';
+import GetApps from '../components/GetApps.jsx';
 import { PersonRow } from './FriendsFeed.jsx';
 import { BackIcon, MoreIcon, SaveIcon, IssIcon, SearchIcon, GoogleIcon } from '../components/icons.jsx';
 import { resetLocalDb } from '../lib/api/localApi.js';
@@ -208,7 +209,7 @@ const Stat = ({ label, value, onClick }) => (
 function VideoGrid({ videos, empty }) {
   if (!videos.length) return <p className="mx-auto max-w-64 px-4 py-14 text-center text-sm leading-relaxed text-dim">{empty}</p>;
   return (
-    <div className="grid grid-cols-2 gap-x-3 gap-y-5">
+    <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5">
       {videos.map((v) => (
         <VideoCard key={v.id} video={v} />
       ))}
@@ -463,6 +464,8 @@ function SettingsSheet({ open, onClose, onDevices }) {
             watch 5s +1 · Plus +3 · Save +4 · Iss +5
           </p>
         </div>
+
+        <GetApps />
 
         {hiddenCreators.size > 0 && (
           <HiddenCreators keys={hiddenCreators} videos={videos} onShow={(name) => hideCreator(name, false)} />

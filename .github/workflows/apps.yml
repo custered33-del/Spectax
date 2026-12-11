@@ -1,0 +1,104 @@
+# Builds the Spectax TV app (Android TV / Google TV / Fire TV, .apk) and the
+# Windows app (installer .exe), puts both on the "apps" release, then redeploys
+# the site so https://<user>.github.io/<repo>/tv.apk is the newest TV app.
+# Both apps open the live site, so they only need rebuilding when apps/ changes.
+#
+# Optional, for a TV app that updates in place: add repo secrets
+# ANDROID_KEYSTORE_B64 (base64 of a .jks with key alias "spectax") and
+# ANDROID_KEYSTORE_PASSWORD. Without them each build gets its own debug key,
+# so installing a newer build means removing the old one first.
+name: TV and Windows apps
+
+on:
+  push:
+    branches: [main, claude/blissful-ride-24opx5]
+    paths: ['apps/**', '.github/workflows/apps.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: apps
+  cancel-in-progress: true
+
+jobs:
+  android-tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Signing key (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/spectax.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/spectax.jks" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No ANDROID_KEYSTORE_B64 secret: signing with a debug key"
+          fi
+      - name: Build the TV app
+        run: gradle -p apps/android-tv assembleRelease --no-daemon --stacktrace
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - run: cp apps/android-tv/app/build/outputs/apk/release/app-release.apk Spectax-TV.apk && ls -l Spectax-TV.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv
+          path: Spectax-TV.apk
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Build the Windows installer
+        run: npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: apps/windows/dist/Spectax-Setup.exe
+
+  release:
+    needs: [android-tv, windows]
+    if: ${{ !cancelled() && (needs.android-tv.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Put the apps on the "apps" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          ls -lR out
+          if ! gh release view apps -R "$R" >/dev/null 2>&1; then
+            gh release create apps -R "$R" --target "$GITHUB_SHA" --title "Spectax apps" \
+              --notes "Spectax for TVs (Spectax-TV.apk: Android TV, Google TV, Fire TV) and Windows (Spectax-Setup.exe). Both open the live Spectax site, so they stay up to date by themselves."
+          fi
+          gh release upload apps out/*/* -R "$R" --clobber
+      - name: Redeploy the site with the new TV app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-pages.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}"

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useUI } from '../context/UIContext.jsx';
 import { GoogleIcon, Logo } from '../components/icons.jsx';
 import { loadCatalog } from '../lib/catalog.js';
 
@@ -18,7 +19,7 @@ function Aurora() {
 }
 
 /** A tilted, endlessly moving wall of real videos from the catalog. */
-function Wall() {
+function Wall({ columns = 4 }) {
   const [thumbs, setThumbs] = useState([]);
   useEffect(() => {
     let alive = true;
@@ -29,14 +30,14 @@ function Wall() {
         const j = Math.floor(Math.random() * (i + 1));
         [shorts[i], shorts[j]] = [shorts[j], shorts[i]];
       }
-      setThumbs(shorts.slice(0, 24).map((v) => v.thumbnail_url));
+      setThumbs(shorts.slice(0, 36).map((v) => v.thumbnail_url));
     });
     return () => {
       alive = false;
     };
   }, []);
   if (thumbs.length < 9) return null;
-  const cols = [0, 1, 2, 3].map((c) => thumbs.filter((_, i) => i % 4 === c));
+  const cols = Array.from({ length: columns }, (_, c) => thumbs.filter((_, i) => i % columns === c));
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden [perspective:900px]" aria-hidden>
       <div className="absolute -inset-x-[30%] -top-[20%] flex h-[150%] gap-3 opacity-60 [transform:rotateX(24deg)_rotateZ(-14deg)_scale(1.05)] [transform-origin:50%_30%]">
@@ -59,8 +60,17 @@ function Wall() {
           </div>
         ))}
       </div>
-      <div className="absolute inset-0 bg-gradient-to-b from-ink/20 via-ink/55 to-ink" />
-      <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-ink via-ink/90 to-transparent" />
+      {columns > 4 ? (
+        <>
+          <div className="absolute inset-0 bg-ink/45" />
+          <div className="absolute inset-y-0 left-0 w-[60%] bg-gradient-to-r from-ink via-ink/85 to-transparent" />
+        </>
+      ) : (
+        <>
+          <div className="absolute inset-0 bg-gradient-to-b from-ink/20 via-ink/55 to-ink" />
+          <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-ink via-ink/90 to-transparent" />
+        </>
+      )}
     </div>
   );
 }
@@ -169,6 +179,7 @@ function LinkCode({ onBack }) {
 /** The opening page: a moving wall of videos, and the ways in. */
 export default function AuthPage() {
   const auth = useAuth();
+  const { wide } = useUI();
   const accounts = auth.cloudEnabled;
   const supabase = !accounts && auth.isSupabaseConfigured;
   const [view, setView] = useState(() => (accounts && auth.authView) || 'home'); // home | signup | signin | link | email
@@ -217,8 +228,8 @@ export default function AuthPage() {
   return (
     <div className="relative h-full overflow-hidden bg-ink">
       <Aurora />
-      <Wall />
-      <div className="relative z-10 flex h-full flex-col overflow-y-auto px-7 pt-safe pb-safe no-scrollbar">
+      <Wall columns={wide ? 7 : 4} />
+      <div className={`relative z-10 flex h-full flex-col overflow-y-auto px-7 pt-safe pb-safe no-scrollbar ${wide ? 'max-w-[480px] ml-[6vw]' : ''}`}>
         <div className="flex flex-1 flex-col justify-end py-8">
           {/* Brand */}
           <div className="mb-8 space-y-5">

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isDesktopApp, isTV } from '../lib/device.js';
 
 /** Global UI: sound, toasts, and the app-wide sheets (Info, Comments). */
 const UIContext = createContext(null);
@@ -16,7 +17,30 @@ function systemFullscreen(on) {
   }
 }
 
+const WIDE_QUERY = '(min-width: 1000px) and (min-height: 520px) and (orientation: landscape)';
+
+/**
+ * The big-screen layout (menu on the left, video in the middle, details on the
+ * right): TVs, the Windows app, and any wide landscape screen (computers, iPads).
+ * → 'tv' | 'wide' | null
+ */
+function useWide() {
+  const tv = useMemo(() => isTV(), []);
+  const app = useMemo(() => isDesktopApp(), []);
+  const [big, setBig] = useState(() => window.matchMedia?.(WIDE_QUERY).matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.(WIDE_QUERY);
+    if (!mq) return undefined;
+    const on = () => setBig(mq.matches);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  if (tv) return 'tv';
+  return app || big ? 'wide' : null;
+}
+
 export function UIProvider({ children }) {
+  const layout = useWide();
   // Sound is ON unless you muted it (remembered). If the browser blocks autoplay with
   // sound, the feed shows "Tap to play with sound" — one tap and it sticks.
   const [muted, setMutedState] = useState(() => {
@@ -89,6 +113,9 @@ export function UIProvider({ children }) {
       toggleMuted: () => setMuted((m) => !m),
       full,
       setFull,
+      layout,
+      wide: Boolean(layout),
+      tv: layout === 'tv',
       toasts,
       toast,
       sheet,
@@ -96,7 +123,7 @@ export function UIProvider({ children }) {
       openComments: (video) => setSheet({ type: 'comments', video }),
       closeSheet: () => setSheet({ type: null }),
     }),
-    [muted, setMuted, full, setFull, toasts, toast, sheet],
+    [muted, setMuted, full, setFull, layout, toasts, toast, sheet],
   );
 
   return <UIContext.Provider value={value}>{children}</UIContext.Provider>;

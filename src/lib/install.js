@@ -3,11 +3,14 @@
  * browser tab. This file knows whether we're installed and keeps the browser's
  * install prompt so the Install button can show it.
  */
+import { isWrappedApp } from './device.js';
+
 const MODES = ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'];
 const BYPASS_KEY = 'spectax:allow-browser'; // for automated tests only
 
 export function isInstalled() {
   if (typeof window === 'undefined') return true;
+  if (isWrappedApp()) return true; // Spectax TV / Windows apps, and TV browsers
   if (window.navigator.standalone === true) return true; // iOS home-screen app
   return MODES.some((m) => window.matchMedia?.(`(display-mode: ${m})`).matches);
 }

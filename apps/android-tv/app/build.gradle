@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Built by .github/workflows/apps.yml. VERSION_CODE is the run number; a signing key
+// comes from the ANDROID_KEYSTORE_* secrets when they're set (otherwise a debug key).
+def versionNo = (System.getenv('VERSION_CODE') ?: '1') as int
+def keystore = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'app.spectax.tv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'app.spectax.tv'
+        minSdk 21
+        targetSdk 34
+        versionCode versionNo
+        versionName "1.0.${versionNo}"
+    }
+
+    signingConfigs {
+        release {
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS') ?: 'spectax'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

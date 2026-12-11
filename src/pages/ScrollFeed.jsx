@@ -14,6 +14,7 @@ import { useWatchTimer } from '../hooks/useWatchTimer.js';
 import { creatorKey, platformLabel } from '../lib/platforms.js';
 import { channelPath } from '../lib/liveApi.js';
 import { compact } from '../lib/format.js';
+import { setNowPlaying } from '../lib/nowPlaying.js';
 
 const BATCH = 12;
 const RENDER_WINDOW = 3; // slides further than this from the active one render as empty shells
@@ -150,7 +151,8 @@ export default function ScrollFeed({ visible = true }) {
     el?.scrollBy({ top: dir * el.clientHeight, behavior: 'smooth' });
   }, []);
 
-  // Desktop: ↑/↓ or j/k to move, m to (un)mute, space to pause
+  // Keyboard / TV remote: ↑/↓ or j/k to move, m to (un)mute, space / OK to pause (or turn sound on)
+  const onTapRef = useRef(null);
   useEffect(() => {
     if (!visible) return undefined;
     const onKey = (e) => {
@@ -158,7 +160,10 @@ export default function ScrollFeed({ visible = true }) {
       if (e.key === 'ArrowDown' || e.key === 'j') (e.preventDefault(), go(1));
       if (e.key === 'ArrowUp' || e.key === 'k') (e.preventDefault(), go(-1));
       if (e.key === 'm') toggleMuted();
-      if (e.key === ' ') (e.preventDefault(), setPaused((p) => !p));
+      const ok = e.key === ' ' || e.key === 'Enter' || e.key === 'MediaPlayPause';
+      if (ok && !e.target.closest?.('button, a')) (e.preventDefault(), onTapRef.current?.());
+      if (e.key === 'MediaTrackNext') go(1);
+      if (e.key === 'MediaTrackPrevious') go(-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -193,6 +198,14 @@ export default function ScrollFeed({ visible = true }) {
     else ttHandle.current?.pause();
     setPaused((p) => !p);
   };
+  onTapRef.current = onTap;
+
+  // What's on screen, for the big-screen side panel
+  const nowItem = queue[active];
+  useEffect(() => {
+    if (!visible || !nowItem) return;
+    setNowPlaying({ video: nowItem.video, upNext: queue.slice(active + 1, active + 4).map((i) => i.video) });
+  }, [visible, nowItem, queue, active]);
 
   const onSoundButton = () => {
     if (muted || ttMuted) return soundOn();

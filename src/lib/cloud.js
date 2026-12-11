@@ -72,17 +72,4 @@ export async function stretch(username, password) {
   return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** What kind of device this is, and a name for it in your devices list. */
-export function thisDevice() {
-  const ua = navigator.userAgent || '';
-  const tv = /SpectaxTV|Android TV|\bAFT|BRAVIA|SMART-TV|SmartTV|Tizen|Web0S|WebOS|GoogleTV|CrKey/i.test(ua) || new URLSearchParams(location.search).get('tv') === '1';
-  if (tv) return { kind: 'tv', device: /SpectaxTV/.test(ua) ? 'Spectax TV' : 'TV' };
-  if (/SpectaxDesktop/.test(ua)) return { kind: 'computer', device: /Windows/.test(ua) ? 'Spectax for Windows' : 'Spectax desktop' };
-  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { kind: 'tablet', device: 'iPad' };
-  if (/iPhone/.test(ua)) return { kind: 'phone', device: 'iPhone' };
-  if (/Android/.test(ua)) return /Mobile/.test(ua) ? { kind: 'phone', device: 'Android phone' } : { kind: 'tablet', device: 'Android tablet' };
-  if (/Windows/.test(ua)) return { kind: 'computer', device: 'Windows PC' };
-  if (/Macintosh/.test(ua)) return { kind: 'computer', device: 'Mac' };
-  if (/CrOS/.test(ua)) return { kind: 'computer', device: 'Chromebook' };
-  return { kind: 'computer', device: 'Computer' };
-}
+export { thisDevice } from './device.js';

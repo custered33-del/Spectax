@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom';
+import { useUI } from '../context/UIContext.jsx';
 
 const TABS = [
   { to: '/', label: 'For You', end: true },
@@ -8,6 +9,8 @@ const TABS = [
 
 /** Minimal floating switcher: For You (Scroll) · Explore (Grid) · Friends. */
 export default function TopSwitcher({ floating = true }) {
+  const { wide } = useUI();
+  if (wide) return null; // big screens have the menu on the left
   return (
     <nav
       aria-label="Feeds"

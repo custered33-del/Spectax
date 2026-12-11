@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Logo, ShareIcon, MoreIcon } from './icons.jsx';
 import { canPrompt, onInstallChange, platformHint, promptInstall } from '../lib/install.js';
+import { WINDOWS_URL, isWindows } from '../lib/apps.js';
 
 const Step = ({ n, children }) => (
   <li className="flex items-start gap-3 text-left">
@@ -82,6 +83,13 @@ export default function InstallGate() {
               <Step n={1}>Click the install icon at the right end of the address bar (or menu → Install Spectax).</Step>
               <Step n={2}>Spectax opens in its own window.</Step>
             </>
+          )}
+          {hint === 'desktop' && isWindows() && (
+            <li className="pt-2 text-center">
+              <a href={WINDOWS_URL} download className="inline-flex h-11 items-center rounded-full bg-white px-5 text-sm font-semibold text-black">
+                Or download Spectax for Windows
+              </a>
+            </li>
           )}
           {hint === 'desktop-firefox' && <Step n={1}>Firefox on computers can’t install apps. Open this page in Chrome, Edge or Safari to install Spectax.</Step>}
         </ol>

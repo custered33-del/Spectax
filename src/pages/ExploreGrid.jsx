@@ -90,7 +90,7 @@ export default function ExploreGrid() {
       {searching ? (
         <SearchResults query={query} />
       ) : !ready ? (
-        <div className="grid grid-cols-2 gap-3 p-3">
+        <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6 gap-3 p-3">
           {Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="aspect-video animate-pulse rounded-2xl bg-surface" />
           ))}
@@ -107,7 +107,7 @@ export default function ExploreGrid() {
               <h2 className="px-4 pb-2.5 text-[13px] font-semibold tracking-tight">Shorts for you</h2>
               <div className="flex gap-2.5 overflow-x-auto px-3 no-scrollbar">
                 {shelf.map((video) => (
-                  <div key={video.id} className="w-[31%] shrink-0">
+                  <div key={video.id} className="w-[31%] shrink-0 @2xl:w-[19%] @5xl:w-[14%]">
                     <VideoCard video={video} variant="short" />
                   </div>
                 ))}
@@ -122,7 +122,7 @@ export default function ExploreGrid() {
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+            <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
               {items.slice(0, 240).map(({ video, repostedBy }) => (
                 <VideoCard key={video.id} video={video} repostedBy={repostedBy ?? friendRepostMap.get(video.id)} />
               ))}

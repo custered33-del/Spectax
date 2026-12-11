@@ -56,6 +56,13 @@ jobs:
           VITE_API_URL: ${{ vars.VITE_API_URL || 'https://spectax-api.image-gen-cloud.workers.dev/' }}
       - name: SPA fallback for deep links (/explore, /watch/…)
         run: cp dist/index.html dist/404.html
+      - name: The TV app, so TVs can download it from <site>/tv.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download apps -p Spectax-TV.apk -D "$RUNNER_TEMP" -R "$GITHUB_REPOSITORY" \
+            && mv "$RUNNER_TEMP/Spectax-TV.apk" dist/tv.apk && ls -l dist/tv.apk \
+            || echo "::notice::no TV app on the apps release yet"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

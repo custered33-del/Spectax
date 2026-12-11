@@ -114,7 +114,7 @@ export default function FriendsFeed() {
       )}
 
       {items.length > 0 ? (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+        <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
           {items.map(({ video, users, latest }) => (
             <VideoCard key={video.id} video={video} repostedBy={users} meta={timeAgo(latest)} />
           ))}

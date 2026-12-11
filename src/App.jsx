@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { UIProvider, useUI } from './context/UIContext.jsx';
 import { SpectaxProvider } from './context/SpectaxContext.jsx';
@@ -16,6 +16,8 @@ import CommentsSheet from './components/CommentsSheet.jsx';
 import Toasts from './components/Toasts.jsx';
 import { Logo } from './components/icons.jsx';
 import InstallGate from './components/InstallGate.jsx';
+import { Backdrop, NowPanel, SideRail } from './components/BigScreen.jsx';
+import { installTvNav } from './lib/tvnav.js';
 import { browserAllowed, isInstalled } from './lib/install.js';
 
 /** Spectax only runs as an installed app: in a browser tab it shows how to install it. */
@@ -48,17 +50,34 @@ export default function App() {
   );
 }
 
-/** Phone-shaped column everywhere: full-bleed on mobile, centred on desktop. */
-function Frame({ children }) {
-  return (
-    <div className="relative mx-auto h-dvh max-w-md overflow-hidden bg-ink sm:border-x sm:border-line">{children}</div>
-  );
+/**
+ * Phone: a phone-shaped column (full-bleed on phones, centred on computers).
+ * Big screens (TV, Windows app, wide landscape): the feed is a 9:16 column, other pages fill the space.
+ */
+function Frame({ children, size = 'phone' }) {
+  const cls = {
+    phone: 'mx-auto max-w-md sm:border-x sm:border-line',
+    fill: 'w-full',
+    feed: 'w-[min(56.25dvh,100%)] shrink-0 shadow-[0_0_90px_rgba(0,0,0,0.7)]',
+    page: 'min-w-0 flex-1',
+  }[size];
+  return <div className={`relative h-dvh overflow-hidden bg-ink @container ${cls}`}>{children}</div>;
 }
 
 function Shell() {
   const { status, notice, dismissNotice } = useAuth();
-  const { toast, full } = useUI();
+  const { toast, full, wide, tv } = useUI();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  // Big-screen and TV classes on <html> (styles in index.css)
+  useEffect(() => {
+    document.documentElement.classList.toggle('wide', wide);
+    document.documentElement.classList.toggle('tv', tv);
+  }, [wide, tv]);
+
+  // TV remotes: arrows move between buttons, Back goes back
+  useEffect(() => (tv ? installTvNav({ navigate }) : undefined), [tv, navigate]);
 
   useEffect(() => {
     if (notice) {
@@ -69,7 +88,7 @@ function Shell() {
 
   if (status === 'loading') {
     return (
-      <Frame>
+      <Frame size={wide ? 'fill' : 'phone'}>
         <div className="grid h-full place-items-center">
           <div className="animate-rise">
             <div className="relative rounded-[18px] animate-glow">
@@ -86,7 +105,7 @@ function Shell() {
 
   if (status === 'signedOut') {
     return (
-      <Frame>
+      <Frame size={wide ? 'fill' : 'phone'}>
         <AuthPage />
         <Toasts />
       </Frame>
@@ -94,9 +113,15 @@ function Shell() {
   }
 
   const inPlayer = location.pathname.startsWith('/watch/');
+  const feedRoute = location.pathname === '/';
 
+  // The same tree in every layout (only classes change), so the feed never restarts
   return (
-    <Frame>
+    <div className={wide ? 'relative flex h-dvh w-full overflow-hidden bg-ink' : 'contents'}>
+      {wide ? <Backdrop /> : null}
+      {wide && !full ? <SideRail /> : null}
+      <div className={wide ? 'relative z-10 flex min-w-0 flex-1 justify-center' : 'contents'}>
+    <Frame size={!wide ? 'phone' : feedRoute ? 'feed' : 'page'}>
       {/* Scroll stays mounted on every tab (hidden + paused) so its player, sound permission and place survive */}
       <ScrollFeed visible={location.pathname === '/'} />
       <main className={location.pathname === '/' ? 'hidden' : 'h-full'}>
@@ -111,10 +136,13 @@ function Shell() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      {!inPlayer && !(full && location.pathname === '/') && <BottomNav />}
+      {!inPlayer && !wide && !(full && feedRoute) && <BottomNav />}
       <InfoDrawer />
       <CommentsSheet />
       <Toasts />
     </Frame>
+      </div>
+      {wide && !full && feedRoute ? <NowPanel /> : null}
+    </div>
   );
 }

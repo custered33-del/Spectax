@@ -1,0 +1,33 @@
+{
+  "name": "spectax-desktop",
+  "productName": "Spectax",
+  "version": "1.0.0",
+  "description": "Spectax for Windows: TikTok, YouTube and Twitch in one ad-free feed",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.spectax.desktop",
+    "productName": "Spectax",
+    "files": ["main.js", "icon.png"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Spectax",
+      "artifactName": "Spectax-Setup.exe"
+    }
+  }
+}

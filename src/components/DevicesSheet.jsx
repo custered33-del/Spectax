@@ -3,34 +3,10 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import BottomSheet from './BottomSheet.jsx';
 import { timeAgo } from '../lib/format.js';
+import GetApps from './GetApps.jsx';
+import { DeviceIcon } from './icons.jsx';
 
-const KIND_ICON = {
-  tv: (
-    <>
-      <rect x="2.5" y="4" width="19" height="13" rx="2" />
-      <path d="M8 20.5h8" />
-    </>
-  ),
-  computer: (
-    <>
-      <rect x="4" y="4.5" width="16" height="11" rx="1.6" />
-      <path d="M2 19.5h20" />
-    </>
-  ),
-  tablet: <rect x="5" y="2.5" width="14" height="19" rx="2.4" />,
-  phone: (
-    <>
-      <rect x="7" y="2.5" width="10" height="19" rx="2.4" />
-      <path d="M11 18.5h2" />
-    </>
-  ),
-};
-
-export const DeviceIcon = ({ kind, size = 20 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
-    {KIND_ICON[kind] || KIND_ICON.phone}
-  </svg>
-);
+export { DeviceIcon };
 
 /** Link a TV / computer / phone to your account with its code, and see or remove signed-in devices. */
 export default function DevicesSheet({ open, onClose }) {
@@ -134,6 +110,8 @@ export default function DevicesSheet({ open, onClose }) {
             </ul>
           )}
         </section>
+
+        <GetApps title="No Spectax there yet?" />
       </div>
     </BottomSheet>
   );

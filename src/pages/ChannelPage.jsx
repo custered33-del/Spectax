@@ -179,7 +179,7 @@ export default function ChannelPage() {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+        <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
           {list.map((v) => (
             <VideoCard key={v.id} video={v} />
           ))}

@@ -114,7 +114,7 @@ export default function WatchPage() {
       </header>
 
       <div className={isShort ? 'flex justify-center bg-black' : 'bg-black'}>
-        <div className={`relative overflow-hidden bg-black ${isShort ? 'aspect-[9/16] h-[70dvh] max-w-full' : 'aspect-video w-full'}`}>
+        <div className={`relative overflow-hidden bg-black ${isShort ? 'aspect-[9/16] h-[70dvh] max-w-full @3xl:h-[82dvh]' : 'aspect-video w-full @3xl:mx-auto @3xl:w-[min(100%,calc(80dvh*16/9))]'}`}>
           {video?.platform === 'youtube' ? (
             <LongPlayer
               key={video.id}

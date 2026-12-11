@@ -260,7 +260,7 @@ export default function SearchResults({ query }) {
           <h2 className="px-4 pb-2.5 text-[13px] font-semibold tracking-tight">Shorts & TikToks</h2>
           <div className="flex gap-2.5 overflow-x-auto px-3 no-scrollbar">
             {shorts.map((v) => (
-              <div key={v.id} className="w-[31%] shrink-0">
+              <div key={v.id} className="w-[31%] shrink-0 @2xl:w-[19%] @5xl:w-[14%]">
                 <VideoCard video={v} variant="short" />
               </div>
             ))}
@@ -271,7 +271,7 @@ export default function SearchResults({ query }) {
       {longs.length > 0 && (
         <section className="pt-5">
           <h2 className="px-4 text-[13px] font-semibold tracking-tight">Videos</h2>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+          <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
             {longs.map((v) => (
               <VideoCard key={v.id} video={v} />
             ))}
@@ -282,7 +282,7 @@ export default function SearchResults({ query }) {
       {relatedOnly.length > 0 && (
         <section className="pt-5">
           <h2 className="px-4 text-[13px] font-semibold tracking-tight">Related videos</h2>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-5 p-3">
+          <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5 gap-x-3 gap-y-5 p-3">
             {relatedOnly.map((v) => (
               <VideoCard key={v.id} video={v} />
             ))}
@@ -298,7 +298,7 @@ export default function SearchResults({ query }) {
       )}
 
       {searching && merged.length === 0 && (
-        <div className="grid grid-cols-2 gap-3 p-3">
+        <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6 gap-3 p-3">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="aspect-video animate-pulse rounded-2xl bg-surface" />
           ))}
