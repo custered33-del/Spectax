@@ -57,7 +57,7 @@ function Frame({ children }) {
 
 function Shell() {
   const { status, notice, dismissNotice } = useAuth();
-  const { toast } = useUI();
+  const { toast, full } = useUI();
   const location = useLocation();
 
   useEffect(() => {
@@ -103,7 +103,7 @@ function Shell() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      {!inPlayer && <BottomNav />}
+      {!inPlayer && !(full && location.pathname === '/') && <BottomNav />}
       <InfoDrawer />
       <CommentsSheet />
       <Toasts />

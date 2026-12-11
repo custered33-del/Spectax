@@ -98,6 +98,10 @@
   .pt-safe {
     padding-top: env(safe-area-inset-top);
   }
+  /* Just above the iOS home indicator (full screen: no bottom nav). */
+  .bottom-safe {
+    bottom: env(safe-area-inset-bottom);
+  }
   /* Height of the floating bottom nav, including the iOS home indicator. */
   .bottom-nav-offset {
     bottom: calc(64px + env(safe-area-inset-bottom));

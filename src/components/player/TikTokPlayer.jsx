@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * TikTok via the official Embed Player (tiktok.com/player/v1/{id}).
@@ -16,6 +16,9 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
  *    once and continues from where it was.
  *  - fresh(): a reload back to TikTok's own start screen (its play button in
  *    the middle) instead of the "More videos" screen it shows when stopped.
+ *  - Truth about playing: once the player has shown it reports its clock, a
+ *    clock that stops moving counts as "not playing" even if TikTok never said
+ *    so, so the app's cover goes over whatever TikTok shows then.
  */
 const ORIGIN = 'https://www.tiktok.com';
 
@@ -30,17 +33,37 @@ const FULL_PARAMS = {
 };
 
 const TikTokPlayer = forwardRef(function TikTokPlayer(
-  { video, active, muted, variant, onPlayState, onMuteChange, onError, onStall },
+  { video, active, muted, variant, onPlayState, onMuteChange, onError, onStall, onProgress },
   ref,
 ) {
   const frameRef = useRef(null);
+  const boxRef = useRef(null);
   const [ready, setReady] = useState(false);
+  // Edge to edge: TikTok fits its 9:16 picture inside the frame, so the frame is
+  // sized to cover the screen and the picture fills it (no black bars)
+  const [fill, setFill] = useState({ inset: 0, width: '100%', height: '100%' });
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const fit = () => {
+      const { width: w, height: h } = el.getBoundingClientRect();
+      if (!w || !h) return;
+      const fw = Math.max(w, (h * 9) / 16);
+      const fh = Math.max(h, (w * 16) / 9);
+      setFill({ left: (w - fw) / 2, top: (h - fh) / 2, width: fw, height: fh });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [reloads, setReloads] = useState(0);
   const latest = useRef({});
-  latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall };
+  latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall, onProgress };
   // quiet: we muted it ourselves because it wouldn't start with sound
   // waitForTap: back on TikTok's start screen, waiting for a tap on its play button
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false });
+  // ticks / lastTick: how often its clock moved, and when last (to tell a stopped player from a playing one)
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0 });
   const stallTimer = useRef(null);
   const resumeTimer = useRef(null);
   const startTimer = useRef(null);
@@ -76,6 +99,18 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
 
   useEffect(() => {
     setReady(false);
+    state.current.ticks = 0;
+    state.current.playing = false;
+    const report = (playing) => {
+      if (state.current.playing === playing) return;
+      state.current.playing = playing;
+      latest.current.onPlayState?.(playing);
+    };
+    // A clock that stopped means it stopped, whatever it said last
+    const watch = setInterval(() => {
+      const st = state.current;
+      if (st.playing && st.ticks >= 2 && Date.now() - st.lastTick > 1500) report(false);
+    }, 500);
     const onMessage = (e) => {
       if (e.origin !== ORIGIN || e.source !== frameRef.current?.contentWindow) return;
       let data = e.data;
@@ -95,17 +130,17 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
           break;
         case 'onStateChange':
           if (data.value === 1) {
-            state.current.playing = true;
             state.current.autoReloads = 0;
+            state.current.lastTick = Date.now();
             clearTimeout(resumeTimer.current);
             clearTimeout(startTimer.current);
-            L.onPlayState?.(true);
+            state.current.playing = false; // so report() always tells the parent
+            report(true);
             // Started without sound although sound is on? Ask again now that it's playing.
             if (!L.muted && !state.current.quiet) send('unMute');
           }
           if (data.value === 2 || data.value === 0) {
-            state.current.playing = false;
-            L.onPlayState?.(false);
+            report(false);
             // Ended (shouldn't, it loops): go round again rather than show TikTok's end screen
             if (data.value === 0 && L.active) {
               send('seekTo', 0);
@@ -113,9 +148,24 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
             }
           }
           break;
-        case 'onCurrentTime':
-          if (typeof data.value?.currentTime === 'number') state.current.time = data.value.currentTime;
+        case 'onCurrentTime': {
+          const t = data.value?.currentTime;
+          if (typeof t !== 'number') break;
+          if (t !== state.current.time) {
+            state.current.ticks += 1;
+            state.current.lastTick = Date.now();
+            // Moving again after a stop: it's playing
+            if (state.current.ticks >= 2 && !state.current.playing && L.active) {
+              state.current.autoReloads = 0;
+              clearTimeout(resumeTimer.current);
+              clearTimeout(startTimer.current);
+              report(true);
+            }
+          }
+          state.current.time = t;
+          L.onProgress?.({ time: t, duration: Number(data.value?.duration) || 0 });
           break;
+        }
         case 'onMute':
           L.onMuteChange?.(Boolean(data.value));
           break;
@@ -132,6 +182,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       clearTimeout(stallTimer.current);
       clearTimeout(resumeTimer.current);
       clearTimeout(startTimer.current);
+      clearInterval(watch);
       window.removeEventListener('message', onMessage);
     };
   }, [video.video_id, reloads]);
@@ -167,16 +218,24 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
   }, [ready, active, muted]);
 
   const params = new URLSearchParams(variant === 'feed' ? FEED_PARAMS : FULL_PARAMS);
-  return (
+  const frame = (
     <iframe
       key={reloads}
       ref={frameRef}
       title={video.title || 'TikTok video'}
       src={`${ORIGIN}/player/v1/${video.video_id}?${params}`}
-      className="absolute inset-0 size-full border-0"
+      className="absolute border-0"
+      style={variant === 'feed' ? fill : { inset: 0, width: '100%', height: '100%' }}
       allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
       allowFullScreen
     />
+  );
+  return variant === 'feed' ? (
+    <div ref={boxRef} className="absolute inset-0 overflow-hidden">
+      {frame}
+    </div>
+  ) : (
+    frame
   );
 });
 

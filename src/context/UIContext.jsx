@@ -1,8 +1,20 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Global UI: sound, toasts, and the app-wide sheets (Info, Comments). */
 const UIContext = createContext(null);
 const MUTE_KEY = 'spectax:muted';
+const FULL_KEY = 'spectax:full';
+
+/** Asks the device to hide its own bars too (Android, computers, TVs); iPhones keep theirs. */
+function systemFullscreen(on) {
+  try {
+    const el = document.documentElement;
+    if (on && !document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  } catch {
+    /* not offered here */
+  }
+}
 
 export function UIProvider({ children }) {
   // Sound is ON unless you muted it (remembered). If the browser blocks autoplay with
@@ -25,6 +37,41 @@ export function UIProvider({ children }) {
       return next;
     });
   }, []);
+  // Full screen: only the video, no bars or buttons while it plays (remembered)
+  const [full, setFullState] = useState(() => {
+    try {
+      return localStorage.getItem(FULL_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setFull = useCallback((on) => {
+    setFullState(on);
+    systemFullscreen(on);
+    try {
+      localStorage.setItem(FULL_KEY, on ? '1' : '0');
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  // Remembered full screen: the device's own bars go at the first tap (browsers need a tap
+  // for that), and leaving the device's full screen (Esc, back) leaves ours too
+  useEffect(() => {
+    if (!full) return undefined;
+    let was = Boolean(document.fullscreenElement);
+    const onChange = () => {
+      const now = Boolean(document.fullscreenElement);
+      if (was && !now) setFull(false);
+      was = now;
+    };
+    const firstTap = () => systemFullscreen(true);
+    document.addEventListener('fullscreenchange', onChange);
+    if (!was) window.addEventListener('pointerdown', firstTap, { once: true });
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      window.removeEventListener('pointerdown', firstTap);
+    };
+  }, [full, setFull]);
   const [toasts, setToasts] = useState([]);
   const [sheet, setSheet] = useState({ type: null });
   const toastId = useRef(0);
@@ -40,6 +87,8 @@ export function UIProvider({ children }) {
       muted,
       setMuted,
       toggleMuted: () => setMuted((m) => !m),
+      full,
+      setFull,
       toasts,
       toast,
       sheet,
@@ -47,7 +96,7 @@ export function UIProvider({ children }) {
       openComments: (video) => setSheet({ type: 'comments', video }),
       closeSheet: () => setSheet({ type: null }),
     }),
-    [muted, setMuted, toasts, toast, sheet],
+    [muted, setMuted, full, setFull, toasts, toast, sheet],
   );
 
   return <UIContext.Provider value={value}>{children}</UIContext.Provider>;

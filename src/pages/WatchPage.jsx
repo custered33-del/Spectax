@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import VideoPlayer from '../components/player/VideoPlayer.jsx';
 import LongPlayer from '../components/player/LongPlayer.jsx';
+import TikTokWatch from '../components/player/TikTokWatch.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import { compact, timeAgo } from '../lib/format.js';
 import { ActionBar } from '../components/ActionButtons.jsx';
@@ -125,6 +126,8 @@ export default function WatchPage() {
               next={next}
               onNext={playNext}
             />
+          ) : video?.platform === 'tiktok' ? (
+            <TikTokWatch key={video.id} video={video} muted={muted} onMutedChange={setMuted} onPlayState={setPlaying} next={next} onNext={next ? playNext : undefined} />
           ) : video ? (
             <VideoPlayer video={video} active muted={false} variant="full" onPlayState={setPlaying} />
           ) : (

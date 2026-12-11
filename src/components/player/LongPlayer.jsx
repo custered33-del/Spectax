@@ -258,6 +258,18 @@ export default function LongPlayer({ video, aspect = 16 / 9, muted, onMutedChang
       }
     }
   };
+  // Turn the phone sideways while it plays → full screen; back upright → out again
+  const autoFull = useRef(false);
+  useEffect(() => {
+    if (!portrait && started && !full && window.innerWidth < 1100) {
+      autoFull.current = true;
+      setFull(true);
+    } else if (portrait && full && autoFull.current) {
+      autoFull.current = false;
+      setFull(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [portrait, started]);
   useEffect(() => {
     const onFs = () => !document.fullscreenElement && setFull(false);
     document.addEventListener('fullscreenchange', onFs);

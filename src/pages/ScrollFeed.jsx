@@ -9,7 +9,7 @@ import TopSwitcher from '../components/TopSwitcher.jsx';
 import RepostedTag from '../components/RepostedTag.jsx';
 import Avatar from '../components/Avatar.jsx';
 import { ActionStack } from '../components/ActionButtons.jsx';
-import { SoundOffIcon, SoundOnIcon, PlusIcon, Logo, PlayIcon } from '../components/icons.jsx';
+import { SoundOffIcon, SoundOnIcon, PlusIcon, Logo, PlayIcon, ExpandIcon, ShrinkIcon } from '../components/icons.jsx';
 import { useWatchTimer } from '../hooks/useWatchTimer.js';
 import { creatorKey, platformLabel } from '../lib/platforms.js';
 import { channelPath } from '../lib/liveApi.js';
@@ -32,7 +32,7 @@ const SETTLE_MS = 110;
  */
 export default function ScrollFeed({ visible = true }) {
   const { ready, buildFeed, tasteVersion, videos, toggle, mine } = useSpectax();
-  const { muted, setMuted, toggleMuted } = useUI();
+  const { muted, setMuted, toggleMuted, full, setFull, toast } = useUI();
   const [everVisible, setEverVisible] = useState(visible);
   const [queue, setQueue] = useState([]);
   const [active, setActive] = useState(0);
@@ -200,6 +200,12 @@ export default function ScrollFeed({ visible = true }) {
     setMuted(true);
   };
   const silent = muted || ttMuted;
+  // Full screen: only the video while it plays; pausing brings the buttons back
+  const bare = full && !paused;
+  const toggleFull = () => {
+    setFull(!full);
+    if (!full) toast('Full screen. Tap to pause and see the buttons.', { ms: 3200 });
+  };
 
   if (ready && shortCount === 0) {
     return (
@@ -263,6 +269,8 @@ export default function ScrollFeed({ visible = true }) {
               needsGesture={i === settled && needsGesture}
               muted={muted}
               paused={paused && i === active}
+              bare={bare}
+              full={full}
               ttRef={i === active ? ttHandle : null}
               onTtMute={i === active ? setTtMuted : null}
               onSkip={() => i === activeRef.current && go(1)}
@@ -273,17 +281,29 @@ export default function ScrollFeed({ visible = true }) {
         </div>
       )}
 
-      <TopSwitcher />
+      {!full && <TopSwitcher />}
 
-      {/* Sound toggle — sits in the switcher row */}
-      <button
-        type="button"
-        onClick={onSoundButton}
-        aria-label={silent ? 'Turn sound on' : 'Mute'}
-        className="glass absolute top-[calc(env(safe-area-inset-top)+14px)] right-3 z-30 grid size-9 place-items-center rounded-full hairline"
-      >
-        {silent ? <SoundOffIcon size={17} /> : <SoundOnIcon size={17} />}
-      </button>
+      {!bare && (
+        <>
+          {/* Full screen + sound — sit in the switcher row */}
+          <button
+            type="button"
+            onClick={toggleFull}
+            aria-label={full ? 'Exit full screen' : 'Full screen'}
+            className="glass absolute top-[calc(env(safe-area-inset-top)+14px)] left-3 z-30 grid size-9 place-items-center rounded-full hairline"
+          >
+            {full ? <ShrinkIcon size={17} /> : <ExpandIcon size={17} />}
+          </button>
+          <button
+            type="button"
+            onClick={onSoundButton}
+            aria-label={silent ? 'Turn sound on' : 'Mute'}
+            className="glass absolute top-[calc(env(safe-area-inset-top)+14px)] right-3 z-30 grid size-9 place-items-center rounded-full hairline"
+          >
+            {silent ? <SoundOffIcon size={17} /> : <SoundOnIcon size={17} />}
+          </button>
+        </>
+      )}
 
       {silent && ready && queue.length > 0 && (
         <button
@@ -296,7 +316,7 @@ export default function ScrollFeed({ visible = true }) {
       )}
 
       {/* Progress of the current Short */}
-      <div className="bottom-nav-offset pointer-events-none absolute inset-x-0 z-20 h-[2px] bg-white/10">
+      <div className={`${full ? 'bottom-0' : 'bottom-nav-offset'} pointer-events-none absolute inset-x-0 z-20 h-[2px] bg-white/10`}>
         <div ref={progressRef} className="h-full origin-left scale-x-0 bg-white/85" />
       </div>
     </div>
@@ -305,7 +325,7 @@ export default function ScrollFeed({ visible = true }) {
 
 function ScrollSlide({
   item, active, settledHere, render, visible, revealed, stagePlaying, stageError, needsGesture,
-  muted, paused, ttRef, onTtMute, onSkip, onTap, onDoubleTap,
+  muted, paused, bare, full, ttRef, onTtMute, onSkip, onTap, onDoubleTap,
 }) {
   const { video, reason, repostedBy } = item;
   const { trackView, secores, toggleSecoreCreator } = useSpectax();
@@ -468,11 +488,13 @@ function ScrollSlide({
             </span>
           )}
 
+          {!bare && (
+          <>
           <div className="scrim-top pointer-events-none absolute inset-x-0 top-0 z-10 h-28" />
           <div className="scrim-bottom pointer-events-none absolute inset-x-0 bottom-0 z-10 h-80" />
 
           {/* Right rail: creator + actions */}
-          <div className="bottom-nav-offset pointer-events-auto absolute right-2.5 z-20 mb-5 flex flex-col items-center gap-5">
+          <div className={`${full ? 'bottom-safe' : 'bottom-nav-offset'} pointer-events-auto absolute right-2.5 z-20 mb-5 flex flex-col items-center gap-5`}>
             <div className="relative mb-1">
               <button type="button" onClick={openChannel} aria-label={`${video.creator}’s channel`} className="block">
                 <Avatar profile={{ display_name: video.creator, username: creatorKey(video.creator) }} size={46} className="ring-2 ring-white/90" />
@@ -493,7 +515,7 @@ function ScrollSlide({
           </div>
 
           {/* Caption: name → their channel · the rest → info drawer */}
-          <div className="bottom-nav-offset pointer-events-auto absolute right-[76px] left-4 z-20 mb-5 space-y-2">
+          <div className={`${full ? 'bottom-safe' : 'bottom-nav-offset'} pointer-events-auto absolute right-[76px] left-4 z-20 mb-5 space-y-2`}>
             <RepostedTag users={repostedBy} />
             <button
               type="button"
@@ -520,6 +542,8 @@ function ScrollSlide({
               </p>
             </button>
           </div>
+          </>
+          )}
         </>
       )}
     </section>

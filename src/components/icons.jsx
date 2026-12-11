@@ -165,3 +165,15 @@ export const PlatformDot = ({ platform }) => {
   const color = platform === 'youtube' ? '#FF3B30' : platform === 'twitch' ? '#9146FF' : '#25F4EE';
   return <span className="inline-block size-1.5 rounded-full" style={{ background: color }} aria-hidden />;
 };
+
+export const ExpandIcon = ({ size = 18, strokeWidth = 2 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </svg>
+);
+
+export const ShrinkIcon = ({ size = 18, strokeWidth = 2 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+  </svg>
+);
