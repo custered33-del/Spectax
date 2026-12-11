@@ -44,8 +44,9 @@ const trim = (v, d = 0) => {
 // ── X ────────────────────────────────────────────────────
 async function probeX() {
   let firstVideo = null;
-  for (const u of ['NASA', 'Rainmaker1973', 'wonderofscience', 'NatGeo', 'historyinmemes', 'SpaceX']) {
-    const r = await get(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`);
+  for (const u of ['Rainmaker1973', 'NASA']) {
+    const r = await get(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, { headers: { Referer: 'https://platform.twitter.com/' } });
+    if (r.status === 429) say(`x rate limit ${u}`, `retry-after ${r.headers.get('retry-after')} reset ${r.headers.get('x-rate-limit-reset')} remaining ${r.headers.get('x-rate-limit-remaining')} limit ${r.headers.get('x-rate-limit-limit')}`);
     const data = nextData(r.text);
     const entries = data?.props?.pageProps?.timeline?.entries || [];
     const tweets = entries.map((e) => e?.content?.tweet).filter(Boolean);
@@ -56,7 +57,7 @@ async function probeX() {
       `x timeline ${u}`,
       `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms: pageProps keys ${Object.keys(data?.props?.pageProps || {}).join(',')}; ${entries.length} entries, ${tweets.length} tweets, ${withVideo.length} video, ${withPhoto.length} photo, newest ${dates[0] ? new Date(dates[0]).toISOString() : '?'}, oldest ${dates.at(-1) ? new Date(dates.at(-1)).toISOString() : '?'}, entry types ${uniq(entries.map((e) => e.type)).join(',')}`,
     );
-    if (u === 'NASA' && tweets[0]) sample('x tweet', trim(tweets[0]));
+    if (tweets[0] && !globalThis.__xs) (globalThis.__xs = 1), sample('x tweet', trim(tweets[0]));
     if (!firstVideo && withVideo[0]) {
       firstVideo = withVideo[0];
       sample('x video tweet', trim(firstVideo));
@@ -101,53 +102,59 @@ async function probeYouTubeLive() {
 }
 
 // ── TikTok LIVE ──────────────────────────────────────────
+// No signed discovery feed: check the live pages of creators who often go live.
+const TT_LIVE_CANDIDATES = [
+  'tiktok', 'tiktoklive_us', 'skynews', 'euronews', 'abcnews', 'nbcnews', 'cbsnews', 'foxnews', 'aljazeeraenglish', 'bbcnews',
+  'nba', 'espn', 'ishowspeed', 'kaicenat', 'jynxzi', 'adinross', 'ninja', 'valkyrae', 'ibai', 'loud_coringa',
+  'zachking', 'khaby.lame', 'mrbeast', 'charlidamelio', 'bellapoarch', 'gordonramsayofficial', 'nasa', 'natgeo', 'cnn', 'dailymail',
+];
 async function probeTikTokLive() {
-  const feeds = [
-    ['webcast feed', 'https://webcast.tiktok.com/webcast/feed/?aid=1988&app_language=en&app_name=tiktok_web&browser_language=en&channel=tiktok_web&channel_id=86&content_type=0&device_platform=web_pc&hidden_banner=true&req_from=pc_web_suggested_host&count=20'],
-    ['live discover api', 'https://www.tiktok.com/api/live/discover/get/?aid=1988&count=20'],
-  ];
+  const live = [];
   const rooms = [];
-  for (const [name, url] of feeds) {
-    const r = await get(url, { headers: { Referer: 'https://www.tiktok.com/live' } });
-    const ids = uniq([...r.text.matchAll(/"(?:id_str|roomId|room_id)":"?(\d{15,25})/g)].map((m) => m[1]));
-    const names = uniq([...r.text.matchAll(/"(?:display_id|uniqueId|unique_id)":"([\w.]{2,24})"/g)].map((m) => m[1]));
-    rooms.push(...ids);
-    say(`tiktok ${name}`, `HTTP ${r.status} ${r.error || ''}: ${r.text.length} bytes, ${ids.length} rooms, users ${names.slice(0, 8).join(',')}; starts ${r.text.slice(0, 160)}`);
-  }
-  // The @user/live page: what does it carry, and does it list other live rooms?
-  const page = await get('https://www.tiktok.com/@tiktok/live');
-  const roomIds = uniq([...page.text.matchAll(/"roomId":"(\d{8,25})"/g)].map((m) => m[1]));
-  const liveUsers = uniq([...page.text.matchAll(/"uniqueId":"([\w.]{2,24})"/g)].map((m) => m[1]));
-  say('tiktok @tiktok/live page', `HTTP ${page.status}: ${roomIds.length} roomIds, users ${liveUsers.slice(0, 10).join(',')}, statuses ${uniq((page.text.match(/"status":\d/g) || [])).join(' ')}`);
-  rooms.push(...roomIds);
-  const tried = uniq(rooms).slice(0, 6);
-  if (tried.length) {
-    const alive = await get(`https://webcast.tiktok.com/webcast/room/check_alive/?aid=1988&room_ids=${tried.join(',')}`);
-    say('tiktok check_alive', `HTTP ${alive.status}: ${alive.text.slice(0, 400)}`);
-  }
-  for (const room of tried.slice(0, 3)) {
-    const d = await get(`https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id=${room}`);
-    let j = null;
+  await Promise.all(
+    TT_LIVE_CANDIDATES.map(async (u) => {
+      const r = await get(`https://www.tiktok.com/@${u}/live`, { timeout: 10000 });
+      const room = r.text.match(/"roomId":"(\d{8,25})"/)?.[1];
+      const status = r.text.match(/"liveRoom":\{[^]*?"status":(\d)/)?.[1] || r.text.match(/"status":(\d)/)?.[1];
+      if (room) rooms.push({ u, room, status });
+      if (status === '2') live.push({ u, room });
+    }),
+  );
+  say('tiktok live pages', `${rooms.length}/${TT_LIVE_CANDIDATES.length} have a room; live by page status: ${live.map((l) => l.u).join(', ') || 'none'}`);
+  if (rooms.length) {
+    const ids = rooms.map((r) => r.room);
+    const a = await get(`https://webcast.tiktok.com/webcast/room/check_alive/?aid=1988&room_ids=${ids.join(',')}`);
+    let alive = [];
     try {
-      j = JSON.parse(d.text);
+      alive = JSON.parse(a.text).data.filter((d) => d.alive).map((d) => d.room_id_str);
     } catch {
       /* not json */
     }
-    const data = j?.data || {};
-    say(`tiktok room ${room}`, `HTTP ${d.status}: status_code ${j?.status_code}, room status ${data.status}, title "${(data.title || '').slice(0, 40)}", owner ${data.owner?.display_id || '?'}, viewers ${data.user_count ?? '?'}, keys ${Object.keys(data).slice(0, 30).join(',')}`);
-    const pull = data.stream_url || {};
-    const hls = pull.hls_pull_url || Object.values(pull.hls_pull_url_map || {})[0];
-    const flv = pull.flv_pull_url && Object.values(pull.flv_pull_url)[0];
-    if (data.status === 2) sample('tiktok room stream_url', trim(pull));
-    for (const [kind, url] of [['hls', hls], ['flv', flv]]) {
-      if (!url) continue;
-      const s = await get(url, { headers: { Origin: 'https://custered33-del.github.io', Range: 'bytes=0-2000' }, timeout: 15000 });
-      say(`tiktok stream ${kind}`, `HTTP ${s.status} ${s.error || ''} in ${s.ms} ms, type ${s.headers.get('content-type')}, CORS ${s.headers.get('access-control-allow-origin') || 'none'}, host ${new URL(url).host}, starts ${s.text.slice(0, 40).replace(/\s+/g, ' ')}`);
+    say('tiktok check_alive', `HTTP ${a.status}: alive ${alive.length}: ${rooms.filter((r) => alive.includes(r.room)).map((r) => r.u).join(', ')}`);
+    for (const room of alive.slice(0, 2)) {
+      const d = await get(`https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id=${room}`);
+      let j = null;
+      try {
+        j = JSON.parse(d.text);
+      } catch {
+        /* not json */
+      }
+      const data = j?.data || {};
+      const pull = data.stream_url || {};
+      sample('tiktok live room', trim({ status: data.status, title: data.title, user_count: data.user_count, owner: { display_id: data.owner?.display_id, nickname: data.owner?.nickname, avatar_thumb: data.owner?.avatar_thumb }, cover: data.cover, stream_url: pull }));
+      const flvs = pull.flv_pull_url || {};
+      const hls = pull.hls_pull_url;
+      const flv = flvs.SD1 || flvs.SD2 || Object.values(flvs)[0];
+      for (const [kind, url] of [['hls', hls], ['flv', flv]]) {
+        if (!url) continue;
+        const s = await get(url, { headers: { Origin: 'https://custered33-del.github.io', Range: 'bytes=0-4000' }, timeout: 15000 });
+        say(`tiktok stream ${kind} (${data.owner?.display_id})`, `HTTP ${s.status} ${s.error || ''} in ${s.ms} ms, type ${s.headers.get('content-type')}, CORS ${s.headers.get('access-control-allow-origin') || 'none'}, host ${new URL(url).host}, starts ${s.text.slice(0, 60).replace(/\s+/g, ' ')}`);
+      }
     }
   }
 }
 
-for (const [name, fn] of [['X', probeX], ['YouTube Live', probeYouTubeLive], ['TikTok LIVE', probeTikTokLive]]) {
+for (const [name, fn] of [['TikTok LIVE', probeTikTokLive], ['X', probeX]]) {
   try {
     await fn();
   } catch (err) {
