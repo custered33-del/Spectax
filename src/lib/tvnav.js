@@ -4,12 +4,19 @@
  *
  * On the For You feed, ▲/▼ change the video (ScrollFeed does that), ◀ opens
  * the menu and ▶ goes to the Plus / Save / Iss buttons.
+ *
+ * The Spectax TV app hands every remote key to window.spectaxKey, so a video
+ * frame (YouTube, TikTok) that grabbed focus can never swallow the remote.
  */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea, select, [tabindex]:not([tabindex="-1"])';
 const DIRS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 const BACK_KEYS = new Set(['Escape', 'GoBack', 'BrowserBack', 'Backspace']);
 
 const isTyping = (el) => el?.matches?.('input, textarea, select');
+// Boxes you type in: ◀ ▶ move the text cursor there, OK submits
+const isField = (el) =>
+  Boolean(el?.matches?.('input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]'));
+const REPEAT_GAP_MS = 110; // a held arrow moves about nine times a second, never faster than the TV can draw
 const topDialog = () => [...document.querySelectorAll('[role="dialog"]')].pop() || null;
 const feedEl = () => document.querySelector('.snap-y');
 const inFeed = (el) => Boolean(el && feedEl()?.contains(el));
@@ -67,7 +74,21 @@ function nearest(from, dir, list) {
 function focus(el) {
   if (!el) return false;
   el.focus({ preventScroll: true });
-  if (!inFeed(el)) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  if (inFeed(el)) return true;
+  // Only scroll when it's near an edge, and then straight away (smooth scrolling is slow on TVs)
+  const r = el.getBoundingClientRect();
+  if (r.top < innerHeight * 0.08 || r.bottom > innerHeight * 0.92 || r.left < 0 || r.right > innerWidth) {
+    el.scrollIntoView({ block: r.height > innerHeight * 0.8 ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
+  }
+  return true;
+}
+
+/** A video frame took the focus (a remote's keys would vanish into it): take it back. */
+function reclaimFocus() {
+  const el = document.activeElement;
+  if (el?.tagName !== 'IFRAME') return false;
+  el.blur();
+  window.focus();
   return true;
 }
 
@@ -93,8 +114,19 @@ function back(navigate) {
 }
 
 export function installTvNav({ navigate }) {
+  let lastMove = 0;
   const onKey = (e) => {
     const active = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+
+    if (e.repeat && DIRS[e.key]) {
+      const now = performance.now();
+      if (now - lastMove < REPEAT_GAP_MS) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      lastMove = now;
+    }
 
     if (BACK_KEYS.has(e.key)) {
       if (e.key === 'Backspace' && isTyping(active)) return;
@@ -155,8 +187,33 @@ export function installTvNav({ navigate }) {
   document.addEventListener('keydown', onKey);
   // The Android TV app asks this when Back is pressed (false → it closes the app)
   window.spectaxBack = () => back(navigate);
+  window.spectaxKey = (key, repeat) => handleKey(key, Boolean(repeat));
+  const onBlur = () => setTimeout(reclaimFocus, 0);
+  window.addEventListener('blur', onBlur);
   return () => {
     document.removeEventListener('keydown', onKey);
+    window.removeEventListener('blur', onBlur);
     delete window.spectaxBack;
+    delete window.spectaxKey;
   };
+}
+
+/**
+ * One key from the Spectax TV app's remote. Runs it through the page exactly as a
+ * key press would (the feed, the players, the focus ring all listen for those), and
+ * presses the focused button on OK.
+ * → 'native' when the app should give the key to the page itself instead (typing in a box).
+ */
+export function handleKey(key, repeat = false) {
+  reclaimFocus();
+  if (repeat && (key === 'Enter' || key.startsWith('Media'))) return 'handled'; // holding OK presses once
+  const el = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  if (isField(el) && (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Enter')) return 'native';
+  const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat });
+  (el || document.body).dispatchEvent(ev);
+  if (key === 'Enter' && !ev.defaultPrevented) {
+    const now = document.activeElement;
+    if (now && now !== document.body && typeof now.click === 'function') now.click();
+  }
+  return 'handled';
 }

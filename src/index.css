@@ -160,12 +160,45 @@
   }
 }
 
-/* TV remote: a bright ring shows where you are */
+/* TV remote: a bright ring shows where you are (no soft glow: cheap to draw) */
 html.tv :focus {
-  outline: 3px solid #fff;
+  outline: 4px solid #fff;
   outline-offset: 3px;
-  box-shadow: 0 0 0 7px rgb(255 255 255 / 0.18), 0 0 32px rgb(37 244 238 / 0.35);
 }
 html.tv [data-rail] :focus {
   outline-offset: 0;
+}
+
+/*
+ * TV lite: TV chips are slow at blur, see-through layers and endless animations.
+ * Everything still looks the same shape, just flat: solid panels, no glow, no drift.
+ */
+html.tv *,
+html.tv *::before,
+html.tv *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  text-shadow: none !important;
+}
+html.tv .glass {
+  background: rgb(16 16 18 / 0.96);
+}
+html.tv [class*='blur-'],
+html.tv [class*='shadow-'] {
+  filter: none !important;
+  box-shadow: none !important;
+}
+html.tv .animate-aurora,
+html.tv .animate-drift,
+html.tv .animate-shine,
+html.tv .animate-glow,
+html.tv .animate-pulse {
+  animation: none !important;
+}
+html.tv .animate-rise {
+  animation: fade-in 0.18s ease-out both !important;
+}
+html.tv .transition-all,
+html.tv .transition-transform {
+  transition: none !important;
 }

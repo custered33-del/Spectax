@@ -185,12 +185,22 @@ export function SpectaxProvider({ children }) {
   const engaged = useMemo(() => new Set([...mine.plus, ...mine.save, ...mine.iss]), [mine]);
 
   /** Ranked For You queue for a format ('short' | 'long' | 'all'), minus creators you hid. */
+  // The pool for each format, kept as the same list until the catalog or your hidden
+  // creators change (the ranking reuses its pool-wide numbers while it's the same list)
+  const pools = useMemo(() => {
+    const cache = new Map();
+    return (format) => {
+      if (!cache.has(format)) {
+        cache.set(format, shown.filter((v) => (format === 'all' || v.format === format) && !hiddenCreators.has(creatorKey(v.creator))));
+      }
+      return cache.get(format);
+    };
+  }, [shown, hiddenCreators]);
+
   const buildFeed = useCallback(
     ({ format = 'short', limit = 20, exclude = new Set(), seedOffset = 0, recent = [] } = {}) =>
       rankForYou({
-        videos: shown.filter(
-          (v) => (format === 'all' || v.format === format) && !hiddenCreators.has(creatorKey(v.creator)),
-        ),
+        videos: pools(format),
         affinity,
         secoredCreators: secores.creators,
         friendReposts,
@@ -201,7 +211,7 @@ export function SpectaxProvider({ children }) {
         seed: sessionSeed.current + seedOffset,
         recent,
       }),
-    [shown, affinity, secores.creators, friendReposts, mine.view, engaged, hiddenCreators],
+    [pools, affinity, secores.creators, friendReposts, mine.view, engaged],
   );
 
   /** "Choose": turn one source on or off. At least one always stays on. */

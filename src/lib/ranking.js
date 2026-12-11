@@ -126,6 +126,34 @@ export function popularityWithinKind(videos) {
   return out;
 }
 
+/**
+ * Pool-wide numbers (how rare each title word is, how popular each video is next to
+ * its kind) depend only on the pool, not on you: worked out once per pool and reused
+ * for every batch, so the feed doesn't stall a slow TV or phone each time it grows.
+ */
+const poolCache = new WeakMap();
+export function poolStats(videos, { words = true } = {}) {
+  let s = poolCache.get(videos);
+  if (!s) {
+    s = { n: videos.length, within: popularityWithinKind(videos), df: null };
+    poolCache.set(videos, s);
+  }
+  if (words && !s.df) s.df = wordCounts(videos);
+  return s;
+}
+
+// Per video, worked out once: when it was posted, and its creator's key
+const perVideo = new WeakMap();
+function facts(v) {
+  let f = perVideo.get(v);
+  if (!f) {
+    const t = v.created_at ? new Date(v.created_at).getTime() : NaN;
+    f = { createdMs: Number.isFinite(t) ? t : null, ck: creatorKey(v.creator) };
+    perVideo.set(v, f);
+  }
+  return f;
+}
+
 /** 1 for a brand-new account, fading as you Plus / Save / Iss (½ after 3, ¼ after 9). */
 export const coldness = (engagedCount) => 1 / (1 + Math.max(0, engagedCount) / 3);
 
@@ -148,6 +176,7 @@ export function scoreVideos(videos, ctx) {
     engaged = new Set(),
     rand = Math.random,
     now = Date.now(),
+    stats = null, // poolStats() of the whole pool these come from (else worked out here)
   } = ctx;
 
   const tagValues = Object.values(affinity.tags);
@@ -157,23 +186,26 @@ export function scoreVideos(videos, ctx) {
   const wordValues = Object.values(affinity.words || {});
   const totalWords = wordValues.reduce((a, b) => a + b, 0);
   const wordScale = Math.max(3, totalWords / Math.max(1, Math.sqrt(wordValues.length || 1)) / 2);
-  const df = wordValues.length ? wordCounts(videos) : new Map();
-  const n = videos.length;
+  const pool = stats || poolStats(videos, { words: wordValues.length > 0 });
+  if (wordValues.length && !pool.df) pool.df = wordCounts(videos);
+  const df = pool.df || new Map();
+  const n = pool.n;
   // New here: the most-watched videos lead. Each Plus / Save / Iss hands weight to your taste.
   const cold = coldness(engaged.size);
   const popWeight = 0.25 + 1.0 * cold;
-  const within = popularityWithinKind(videos);
+  const within = pool.within;
 
   return videos.map((v) => {
+    const f = facts(v);
     const tagM = tagMatch(v, affinity.tags, scale);
     const wordM = wordValues.length ? wordMatch(v, affinity.words, wordScale, df, n) : 0;
     const match = 1 - (1 - tagM) * (1 - 0.9 * wordM);
-    const ck = creatorKey(v.creator);
+    const ck = f.ck;
     const secored = secoredCreators.has(ck);
     const creatorAff = affinity.creators[ck] || 0;
     const reposters = friendRepostMap.get(v.id) || [];
 
-    const ageDays = Math.max(0, (now - new Date(v.created_at || now).getTime()) / 864e5);
+    const ageDays = Math.max(0, (now - (f.createdMs ?? now)) / 864e5);
     const popularity = 0.4 * Math.min(1, popularityOf(v)) + 0.6 * (within.get(v) ?? 0.5);
     const recency = Math.exp(-ageDays / 21) * 0.15;
     const jitter = rand() * 0.12;
@@ -234,7 +266,8 @@ export function rankForYou({
   }
 
   const candidates = videos.filter((v) => !exclude.has(v.id));
-  const scored = scoreVideos(candidates, { affinity, secoredCreators, friendRepostMap, seen, engaged, rand });
+  const stats = poolStats(videos, { words: Object.keys(affinity?.words || {}).length > 0 });
+  const scored = scoreVideos(candidates, { affinity, secoredCreators, friendRepostMap, seen, engaged, rand, stats });
 
   // ── Three pools ───────────────────────────────────────────
   const personal = spreadCreators([...scored].sort((a, b) => b.personal - a.personal));
@@ -334,7 +367,7 @@ export function rankTrending(videos, affinity = { tags: {} }) {
   const now = Date.now();
   return [...videos]
     .map((v) => {
-      const ageDays = Math.max(0, (now - new Date(v.created_at || now).getTime()) / 864e5);
+      const ageDays = Math.max(0, (now - (facts(v).createdMs ?? now)) / 864e5);
       const heat = Math.log10(1 + Math.max(0, v.score || 0)) * Math.pow(0.5, ageDays / 14);
       return { v, s: heat + 0.3 * tagMatch(v, affinity.tags, 10) };
     })

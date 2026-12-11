@@ -20,7 +20,10 @@ import { hasVerticalSource } from '../lib/sources.js';
 
 const BATCH = 12;
 const RENDER_WINDOW = 3; // slides further than this from the active one render as empty shells
+const TV_RENDER_WINDOW = 1; // TVs: just the slides either side (less to draw)
 const SETTLE_MS = 110;
+const SLIDE_CLASS = 'relative h-full w-full snap-start snap-always overflow-hidden';
+const TV_KEY_GAP_MS = 260; // a held ▲/▼ on a remote moves one video at a time, not a blur of them
 
 /**
  * Scroll View — full-screen vertical snap feed of real YouTube Shorts + TikToks,
@@ -35,12 +38,15 @@ const SETTLE_MS = 110;
  */
 export default function ScrollFeed({ visible = true }) {
   const { ready, buildFeed, tasteVersion, videos, toggle, mine, sources, setSource, allowed } = useSpectax();
-  const { muted, setMuted, toggleMuted, full, setFull, toast } = useUI();
+  const { muted, setMuted, toggleMuted, full, setFull, toast, tv } = useUI();
+  const renderWindow = tv ? TV_RENDER_WINDOW : RENDER_WINDOW;
   const [everVisible, setEverVisible] = useState(visible);
   const [queue, setQueue] = useState([]);
   const [active, setActive] = useState(0);
   const [settled, setSettled] = useState(0);
   const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const [stage, setStage] = useState({ key: null, state: -1, started: false, error: null, needsGesture: false });
   // The TikTok on screen: a handle to its player, and whether TikTok itself says it's muted
   const ttHandle = useRef(null);
@@ -189,10 +195,23 @@ export default function ScrollFeed({ visible = true }) {
     return () => el.removeEventListener('scrollend', settle);
   });
 
-  const go = useCallback((dir) => {
-    const el = containerRef.current;
-    el?.scrollBy({ top: dir * el.clientHeight, behavior: 'smooth' });
-  }, []);
+  // TVs jump straight to the next video: a smooth slide over a playing video is the
+  // laggiest thing a TV can be asked to draw
+  const lastKeyMove = useRef(0);
+  const go = useCallback(
+    (dir) => {
+      const el = containerRef.current;
+      if (!el) return;
+      if (!tv) return el.scrollBy({ top: dir * el.clientHeight, behavior: 'smooth' });
+      const now = performance.now();
+      if (now - lastKeyMove.current < TV_KEY_GAP_MS) return;
+      lastKeyMove.current = now;
+      const max = Math.max(0, queueRef.current.length - 1);
+      const to = Math.min(max, Math.max(0, activeRef.current + dir));
+      el.scrollTo({ top: to * el.clientHeight, behavior: 'instant' });
+    },
+    [tv],
+  );
 
   // Keyboard / TV remote: ↑/↓ or j/k to move, m to (un)mute, space / OK to pause (or turn sound on)
   const onTapRef = useRef(null);
@@ -203,10 +222,15 @@ export default function ScrollFeed({ visible = true }) {
       if (e.key === 'ArrowDown' || e.key === 'j') (e.preventDefault(), go(1));
       if (e.key === 'ArrowUp' || e.key === 'k') (e.preventDefault(), go(-1));
       if (e.key === 'm') toggleMuted();
-      const ok = e.key === ' ' || e.key === 'Enter' || e.key === 'MediaPlayPause';
+      const ok =
+        e.key === ' ' ||
+        e.key === 'Enter' ||
+        e.key === 'MediaPlayPause' ||
+        (e.key === 'MediaPlay' && pausedRef.current) ||
+        (e.key === 'MediaPause' && !pausedRef.current);
       if (ok && !e.target.closest?.('button, a')) (e.preventDefault(), onTapRef.current?.());
-      if (e.key === 'MediaTrackNext') go(1);
-      if (e.key === 'MediaTrackPrevious') go(-1);
+      if (e.key === 'MediaTrackNext' || e.key === 'ChannelDown') go(1);
+      if (e.key === 'MediaTrackPrevious' || e.key === 'ChannelUp') go(-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -332,30 +356,36 @@ export default function ScrollFeed({ visible = true }) {
             needsGesture ? 'pointer-events-none' : ''
           }`}
         >
-          {queue.map((item, i) => (
-            <ScrollSlide
-              key={item.key}
-              item={item}
-              active={i === active}
-              warm={visible && i === active + 1}
-              settledHere={i === settled && i === active}
-              render={Math.abs(i - active) <= RENDER_WINDOW}
-              visible={visible}
-              revealed={onStage(item, i) && stage.started && stage.error == null}
-              stagePlaying={onStage(item, i) && stage.state === 1}
-              stageError={onStage(item, i) ? stage.error : null}
-              needsGesture={i === settled && needsGesture}
-              muted={muted}
-              paused={paused && i === active}
-              bare={bare}
-              full={full}
-              ttRef={i === active ? ttHandle : null}
-              onTtMute={i === active ? setTtMuted : null}
-              onSkip={() => i === activeRef.current && go(1)}
-              onTap={onTap}
-              onDoubleTap={() => !mine.plus.has(item.video.id) && toggle(item.video, 'plus')}
-            />
-          ))}
+          {queue.map((item, i) =>
+            // Far from the screen: just an empty page of the right height (a long session
+            // has hundreds of these; they shouldn't cost anything when the video changes)
+            Math.abs(i - active) > renderWindow + 2 ? (
+              <section key={item.key} className={SLIDE_CLASS} aria-label={item.video.title} />
+            ) : (
+              <ScrollSlide
+                key={item.key}
+                item={item}
+                active={i === active}
+                warm={visible && !tv && i === active + 1}
+                settledHere={i === settled && i === active}
+                render={Math.abs(i - active) <= renderWindow}
+                visible={visible}
+                revealed={onStage(item, i) && stage.started && stage.error == null}
+                stagePlaying={onStage(item, i) && stage.state === 1}
+                stageError={onStage(item, i) ? stage.error : null}
+                needsGesture={i === settled && needsGesture}
+                muted={muted}
+                paused={paused && i === active}
+                bare={bare}
+                full={full}
+                ttRef={i === active ? ttHandle : null}
+                onTtMute={i === active ? setTtMuted : null}
+                onSkip={() => i === activeRef.current && go(1)}
+                onTap={onTap}
+                onDoubleTap={() => !mine.plus.has(item.video.id) && toggle(item.video, 'plus')}
+              />
+            ),
+          )}
         </div>
       )}
 
@@ -476,7 +506,7 @@ function ScrollSlide({
   const secored = secores.creators.has(creatorKey(video.creator));
 
   return (
-    <section className="relative h-full w-full snap-start snap-always overflow-hidden" aria-label={video.title}>
+    <section className={SLIDE_CLASS} aria-label={video.title}>
       {render && (
         <>
           {/* Poster — fades away once the real video is playing underneath */}

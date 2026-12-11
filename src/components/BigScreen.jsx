@@ -24,7 +24,18 @@ const FriendsIcon = ({ size = 24 }) => (
 /** The blurred picture of what's playing, behind everything, with the Spectax colours. */
 export function Backdrop() {
   const now = useNowPlaying();
+  const { tv } = useUI();
   const src = now?.video?.thumbnail_url;
+  // TVs: a still, flat wash of the same colours (a blurred, moving picture is too heavy for them)
+  if (tv) {
+    return (
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{ background: 'radial-gradient(60% 70% at 0% 0%, rgb(37 244 238 / 0.10), transparent 70%), radial-gradient(60% 70% at 100% 100%, rgb(145 70 255 / 0.12), transparent 70%), #0a0a0a' }}
+        aria-hidden
+      />
+    );
+  }
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
       {src && <img key={src} src={src} alt="" className="absolute inset-0 size-full scale-125 object-cover opacity-30 blur-3xl animate-fade-in" />}

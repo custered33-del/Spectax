@@ -230,6 +230,28 @@ export default function LongPlayer({ video, aspect = 16 / 9, muted, onMutedChang
     }, 200);
   };
 
+  // Keyboard and TV remote: OK / space play or pause, ◀ ▶ jump 10 s, ▲ ▼ bring the controls back.
+  // Runs before the TV focus ring (capture), so ◀ ▶ seek unless a button is chosen.
+  const keys = useRef({});
+  keys.current = { togglePlay, seekBy, poke, playing };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target.closest?.('[role="dialog"]')) return;
+      const k = e.key;
+      const el = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+      const onPlayer = !el || el.matches?.('input[type="range"]');
+      const stop = () => (e.preventDefault(), e.stopPropagation());
+      const h = keys.current;
+      if ((k === 'ArrowLeft' || k === 'ArrowRight') && onPlayer) (stop(), h.seekBy(k === 'ArrowLeft' ? -10 : 10), h.poke());
+      else if (k === 'MediaRewind' || k === 'MediaFastForward') (stop(), h.seekBy(k === 'MediaRewind' ? -10 : 10), h.poke());
+      else if ((k === ' ' || k === 'Enter') && !el) (stop(), h.togglePlay());
+      else if (k === 'MediaPlayPause' || (k === 'MediaPlay' && !h.playing) || (k === 'MediaPause' && h.playing)) (stop(), h.togglePlay());
+      else if (k === 'ArrowUp' || k === 'ArrowDown') h.poke();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   const cycleSpeed = () => {
     const s = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
     call('setPlaybackRate', s);
