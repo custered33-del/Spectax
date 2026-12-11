@@ -122,12 +122,26 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
   say(`${name} player pages`, docs.slice(0, 12).join(' | ') || 'none');
   if (errors.length) say(`${name} page errors`, errors.slice(0, 5).join(' | '));
 
-  // A tap in the middle, as a person would when it asks for one
-  await page.mouse.click(device.viewport.width / 2, device.viewport.height / 2);
-  await page.waitForTimeout(6000);
-  const after = await page.evaluate(() => ({ cantPlay: document.body.innerText.includes('Can’t play this one here'), msgs: window.__tt.length, last: window.__tt.slice(-4).map((m) => m.data) }));
-  await page.screenshot({ path: `${OUT}/${name}-tap.png` });
-  say(`${name} after a tap`, JSON.stringify(after));
+  // Taps in the middle, as a person would (to pause / play, or when it asks for one)
+  const look = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('.snap-y');
+      return {
+        slide: Math.round(el.scrollTop / el.clientHeight),
+        cantPlay: document.body.innerText.includes('Can’t play this one here'),
+        tapToPlay: /Tap to play/.test(document.body.innerText),
+        errors: window.__tt.filter((m) => /onPlayerError/.test(m.data)).map((m) => m.data.slice(0, 90)).slice(-2),
+        last: window.__tt.slice(-3).map((m) => m.data.slice(0, 70)),
+      };
+    });
+  for (let k = 1; k <= 3; k++) {
+    const before = await look();
+    await page.mouse.click(device.viewport.width / 2, device.viewport.height / 2);
+    await page.waitForTimeout(5000);
+    const after = await look();
+    await page.screenshot({ path: `${OUT}/${name}-tap${k}.png` });
+    say(`${name} tap ${k}`, `before ${JSON.stringify(before)} → after ${JSON.stringify(after)}`);
+  }
   await browser.close();
 }
 
