@@ -11,3 +11,4 @@ public/catalog.json
 public/catalog-*.json
 public/channels.json
 cloudflare/worker.js
+.data/

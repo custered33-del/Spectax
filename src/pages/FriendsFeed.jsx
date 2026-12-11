@@ -1,17 +1,41 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import TopSwitcher from '../components/TopSwitcher.jsx';
 import VideoCard from '../components/VideoCard.jsx';
 import Avatar from '../components/Avatar.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
 import { timeAgo } from '../lib/format.js';
+import { SearchIcon } from '../components/icons.jsx';
 
 /** Friends filter — everything your Friends (mutual Secores) have Iss'd. */
 export default function FriendsFeed() {
   const { ready, api, uid, friends, friendReposts, videosById, secores } = useSpectax();
+  const auth = useAuth();
   const [social, setSocial] = useState({ secoredBy: [] });
   const [suggested, setSuggested] = useState([]);
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState(null);
+  const guest = api.mode === 'local';
+
+  // Find people by username or name
+  useEffect(() => {
+    if (guest || !q.trim()) return setFound(null);
+    let alive = true;
+    const t = setTimeout(
+      () =>
+        api
+          .searchUsers(q)
+          .then((r) => alive && setFound(r.filter((p) => p.id !== uid)))
+          .catch(() => alive && setFound([])),
+      250,
+    );
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q, api, uid, guest]);
 
   useEffect(() => {
     if (!ready) return;
@@ -46,6 +70,28 @@ export default function FriendsFeed() {
     <div className="h-full overflow-y-auto pb-nav no-scrollbar">
       <TopSwitcher floating={false} />
 
+      {!guest && (
+        <div className="px-3 pt-3">
+          <label className="flex h-11 items-center gap-2 rounded-full bg-surface px-4 text-dim hairline focus-within:border-white/25">
+            <SearchIcon />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Find friends by username"
+              aria-label="Find friends"
+              autoCapitalize="none"
+              autoCorrect="off"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-faint"
+            />
+          </label>
+          {found && (
+            <section className="mt-3 space-y-3 rounded-3xl bg-surface p-4 hairline">
+              {found.length ? found.map((p) => <PersonRow key={p.id} profile={p} />) : <p className="text-sm text-dim">No one called “{q.trim()}” yet.</p>}
+            </section>
+          )}
+        </div>
+      )}
+
       {/* Friends rail */}
       {friends.length > 0 && (
         <div className="flex gap-4 overflow-x-auto px-4 pt-4 pb-1 no-scrollbar">
@@ -77,15 +123,27 @@ export default function FriendsFeed() {
         ready && (
           <div className="px-8 pt-14 pb-6 text-center">
             <p className="text-base font-semibold">
-              {api.mode === 'local' ? 'Friends need an account' : friends.length ? 'Quiet in here' : 'Find your Friends'}
+              {guest ? 'Friends need an account' : friends.length ? 'Quiet in here' : 'Find your Friends'}
             </p>
             <p className="mx-auto mt-2 max-w-64 text-sm leading-relaxed text-dim">
-              {api.mode === 'local'
-                ? 'You’re watching as a guest on this device. Friends, Iss feeds and sync switch on with Spectax accounts.'
+              {guest
+                ? auth.cloudEnabled
+                  ? 'Make a free account to add friends and use Spectax on your TV and computer too. Your likes and Saves come with you.'
+                  : 'You’re watching as a guest on this device. Friends, Iss feeds and sync switch on with Spectax accounts.'
                 : friends.length
                   ? 'When your Friends Iss (=) a video, it shows up here.'
-                  : 'Secore someone and when they Secore you back, you’re Friends. Their Iss (=) reposts land here and nudge your For You.'}
+                  : 'Search for a username above and Secore them. When they Secore you back, you’re Friends and their Iss (=) reposts land here.'}
             </p>
+            {guest && auth.cloudEnabled && (
+              <div className="mx-auto mt-5 flex max-w-64 flex-col gap-2">
+                <button type="button" onClick={() => auth.openAccounts('signup')} className="h-11 rounded-full bg-white text-sm font-semibold text-black">
+                  Create account
+                </button>
+                <button type="button" onClick={() => auth.openAccounts('signin')} className="h-11 rounded-full text-sm font-semibold hairline">
+                  I have an account
+                </button>
+              </div>
+            )}
           </div>
         )
       )}

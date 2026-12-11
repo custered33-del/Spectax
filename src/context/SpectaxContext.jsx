@@ -61,7 +61,19 @@ export function SpectaxProvider({ children }) {
     if (!uid) return;
     const f = await api.loadFriends(uid);
     setFriends(f);
-    setFriendReposts(await api.loadFriendReposts(f));
+    const reposts = await api.loadFriendReposts(f);
+    // Videos your Friends reposted that this device hasn't got yet
+    const have = new Set(live.current.videos.map((v) => v.id));
+    const missing = [...new Set(reposts.map((r) => r.video_id))].filter((id) => !have.has(id));
+    if (missing.length) {
+      const got = (await Promise.all(missing.map((id) => api.getVideo(id).catch(() => null)))).filter(Boolean);
+      if (got.length)
+        setVideos((vs) => {
+          const ids = new Set(vs.map((v) => v.id));
+          return [...vs, ...got.filter((v) => !ids.has(v.id))];
+        });
+    }
+    setFriendReposts(reposts);
     return f;
   }, [api, uid]);
 
@@ -95,6 +107,7 @@ export function SpectaxProvider({ children }) {
         setAffinity(aff);
         await loadSocial();
       } catch (err) {
+        if (err?.status === 401) return; // signed out on this device: the opening page takes over
         console.error(err);
         toast(`Couldn’t load Spectax: ${err.message}`, { tone: 'error', ms: 5000 });
       } finally {

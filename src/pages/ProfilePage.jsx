@@ -7,6 +7,7 @@ import Avatar from '../components/Avatar.jsx';
 import SecoreButton from '../components/SecoreButton.jsx';
 import VideoCard from '../components/VideoCard.jsx';
 import BottomSheet from '../components/BottomSheet.jsx';
+import DevicesSheet, { DeviceIcon } from '../components/DevicesSheet.jsx';
 import { PersonRow } from './FriendsFeed.jsx';
 import { BackIcon, MoreIcon, SaveIcon, IssIcon, SearchIcon, GoogleIcon } from '../components/icons.jsx';
 import { resetLocalDb } from '../lib/api/localApi.js';
@@ -29,6 +30,7 @@ export default function ProfilePage() {
   const [reposts, setReposts] = useState([]);
   const [tab, setTab] = useState(own ? 'saved' : 'reposted');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
 
   useEffect(() => {
     setTab(own ? 'saved' : 'reposted');
@@ -113,6 +115,7 @@ export default function ProfilePage() {
           <div className="mt-2 flex gap-2">
             {profile.is_guest && <Badge>Guest</Badge>}
             {own && auth.mode === 'local' && <Badge>On this device</Badge>}
+            {own && auth.mode === 'cloud' && <Badge>Synced</Badge>}
             {theySecoreMe && <Badge>Secores you</Badge>}
           </div>
           {profile.bio && <p className="mt-3 max-w-72 text-sm leading-relaxed text-white/80">{profile.bio}</p>}
@@ -129,6 +132,16 @@ export default function ProfilePage() {
             </div>
           )}
           {own && profile.is_guest && auth.mode === 'supabase' && <GuestUpgrade />}
+          {own && auth.mode === 'local' && auth.cloudEnabled && <MakeAccount />}
+          {own && auth.mode === 'cloud' && (
+            <button
+              type="button"
+              onClick={() => setDevicesOpen(true)}
+              className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-surface text-sm font-semibold hairline"
+            >
+              <DeviceIcon kind="tv" size={18} /> Link a device
+            </button>
+          )}
         </section>
       )}
 
@@ -164,7 +177,17 @@ export default function ProfilePage() {
         {tab === 'friends' && <FriendsList social={social} own={own} />}
       </div>
 
-      {own && <SettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} />}
+      {own && (
+        <SettingsSheet
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onDevices={() => {
+            setSettingsOpen(false);
+            setDevicesOpen(true);
+          }}
+        />
+      )}
+      {own && auth.mode === 'cloud' && <DevicesSheet open={devicesOpen} onClose={() => setDevicesOpen(false)} />}
     </div>
   );
 }
@@ -280,6 +303,27 @@ function FriendsList({ social, own }) {
   );
 }
 
+/** A guest on this device: make an account to keep everything and use it everywhere. */
+function MakeAccount() {
+  const auth = useAuth();
+  return (
+    <div className="mt-5 w-full space-y-3 rounded-3xl bg-surface p-4 text-left hairline">
+      <p className="text-sm font-semibold">Use Spectax on all your devices</p>
+      <p className="text-xs leading-relaxed text-dim">
+        Make a free account to add friends and watch on your TV and computer. Your Plus, Saves and Secores from this phone come with you.
+      </p>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => auth.openAccounts('signup')} className="h-10 flex-1 rounded-full bg-white text-xs font-semibold text-black">
+          Create account
+        </button>
+        <button type="button" onClick={() => auth.openAccounts('signin')} className="h-10 flex-1 rounded-full text-xs font-semibold hairline">
+          Sign in
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function GuestUpgrade() {
   const { linkEmail, linkGoogle } = useAuth();
   const { toast } = useUI();
@@ -327,7 +371,7 @@ function GuestUpgrade() {
   );
 }
 
-function SettingsSheet({ open, onClose }) {
+function SettingsSheet({ open, onClose, onDevices }) {
   const auth = useAuth();
   const { api, uid, hiddenCreators, hideCreator, videos } = useSpectax();
   const { toast } = useUI();
@@ -347,7 +391,8 @@ function SettingsSheet({ open, onClose }) {
   const save = async (e) => {
     e.preventDefault();
     const username = form.username.trim().toLowerCase();
-    if (!/^[a-z0-9_]{3,24}$/.test(username)) return toast('Username: 3–24 lowercase letters, numbers or _', { tone: 'error' });
+    const max = auth.mode === 'cloud' ? 20 : 24;
+    if (!new RegExp(`^[a-z0-9_]{3,${max}}$`).test(username)) return toast(`Username: 3–${max} lowercase letters, numbers or _`, { tone: 'error' });
     setBusy(true);
     try {
       const p = await api.updateProfile(uid, {
@@ -400,10 +445,12 @@ function SettingsSheet({ open, onClose }) {
           </form>
         )}
 
+        {auth.mode === 'cloud' && <AccountSettings onDevices={onDevices} />}
+
         <div className="space-y-1 rounded-2xl bg-surface-2 px-4 py-3 text-xs text-dim hairline">
           <p>
             <span className="text-white">Mode · </span>
-            {auth.mode === 'supabase' ? 'Synced to your account' : 'Saved on this device'}
+            {auth.mode === 'cloud' ? 'Synced to your Spectax account' : auth.mode === 'supabase' ? 'Synced to your account' : 'Saved on this device'}
           </p>
           {auth.user?.email && (
             <p>
@@ -453,6 +500,80 @@ function SettingsSheet({ open, onClose }) {
         </div>
       </div>
     </BottomSheet>
+  );
+}
+
+/** Spectax account: devices, password, delete. */
+function AccountSettings({ onDevices }) {
+  const auth = useAuth();
+  const { toast } = useUI();
+  const [open, setOpen] = useState(null); // password | delete
+  const [oldPass, setOldPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = 'h-11 w-full rounded-2xl bg-surface px-4 text-sm outline-none hairline focus:border-white/25';
+
+  const act = (fn) => async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      toast(err.message, { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-dim">Account</p>
+      <div className="divide-y divide-line rounded-2xl bg-surface-2 hairline">
+        <button type="button" onClick={onDevices} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm">
+          <DeviceIcon kind="tv" size={18} /> Devices and linking
+        </button>
+        <button type="button" onClick={() => setOpen(open === 'password' ? null : 'password')} className="w-full px-4 py-3 text-left text-sm">
+          Change password
+        </button>
+        {open === 'password' && (
+          <form
+            onSubmit={act(async () => {
+              if (newPass.length < 8) throw new Error('Use at least 8 characters');
+              await auth.changePassword(oldPass, newPass);
+              setOldPass('');
+              setNewPass('');
+              setOpen(null);
+              toast('Password changed. Your other devices were signed out.');
+            })}
+            className="space-y-2 px-4 py-3"
+          >
+            <input type="password" className={field} value={oldPass} onChange={(e) => setOldPass(e.target.value)} placeholder="Current password" aria-label="Current password" autoComplete="current-password" />
+            <input type="password" className={field} value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" aria-label="New password" autoComplete="new-password" />
+            <button type="submit" disabled={busy} className="h-10 w-full rounded-full bg-white text-xs font-semibold text-black disabled:opacity-50">
+              Change password
+            </button>
+          </form>
+        )}
+        <button type="button" onClick={() => setOpen(open === 'delete' ? null : 'delete')} className="w-full px-4 py-3 text-left text-sm text-red-300">
+          Delete account
+        </button>
+        {open === 'delete' && (
+          <form
+            onSubmit={act(async () => {
+              if (!window.confirm('Delete your account, Saves, reposts and comments for good?')) return;
+              await auth.deleteAccount(oldPass);
+            })}
+            className="space-y-2 px-4 py-3"
+          >
+            <p className="text-xs text-dim">This removes everything on every device. Type your password to confirm.</p>
+            <input type="password" className={field} value={oldPass} onChange={(e) => setOldPass(e.target.value)} placeholder="Password" aria-label="Password to delete" autoComplete="current-password" />
+            <button type="submit" disabled={busy} className="h-10 w-full rounded-full bg-red-500/90 text-xs font-semibold text-white disabled:opacity-50">
+              Delete my account
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
   );
 }
 

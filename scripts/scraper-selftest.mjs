@@ -123,6 +123,26 @@ if (API_URL) {
     const r = await ask({ op: 'related', v: longId });
     (r.status === 200 ? say : warn)('live API related', `HTTP ${r.status}: ${(r.j.videos || []).length} videos, ${(r.j.channels || []).length} channels in ${r.ms} ms`);
   }
+  // Accounts storage (Durable Object): ask for a link code (harmless, gone in 10 minutes) and a profile that doesn't exist
+  const acct = async (action, input) => {
+    const t0 = Date.now();
+    const res = await fetch(new URL(`u/${action}`, API_URL), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://custered33-del.github.io' },
+      body: JSON.stringify(input),
+    });
+    return { status: res.status, cors: res.headers.get('access-control-allow-origin'), j: await res.json().catch(() => ({})), ms: Date.now() - t0 };
+  };
+  try {
+    const l = await acct('link_start', { device: 'CI check', kind: 'computer' });
+    (l.status === 200 && /^[A-Z2-9]{6}$/.test(l.j.code || '') ? say : warn)('live accounts link code', `HTTP ${l.status}, CORS ${l.cors || 'missing'}: code ${l.j.code ? 'ok' : 'missing'} in ${l.ms} ms${l.j.error ? ' · ' + l.j.error : ''}`);
+    const p = await acct('profile', { username: 'nobody_here_ci' });
+    (p.status === 404 ? say : warn)('live accounts profile', `HTTP ${p.status} for a username that doesn't exist (want 404) in ${p.ms} ms`);
+    const m = await acct('me', {});
+    (m.status === 401 ? say : warn)('live accounts sign-in check', `HTTP ${m.status} without a session (want 401)`);
+  } catch (err) {
+    warn('live accounts', `failed: ${err?.message || err}`);
+  }
 }
 
 if (!ok) {

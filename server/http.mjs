@@ -10,11 +10,16 @@
  *   GET ?op=channel&platform=tiktok&id=…  TikTok username
  *   GET ?op=related&v=…                   videos YouTube shows next to one
  *
+ *   POST /u/<action>  {…}                  accounts (server/accounts.mjs): sign in, sync,
+ *                                         device links, friends, comments. Token in
+ *                                         "Authorization: Bearer …".
+ *
  * Every input is checked against a strict pattern, so this can only ever reach
  * fixed YouTube / TikTok pages. Answers are cached for a few minutes and each
  * caller gets a fair share of requests.
  */
 import * as scraper from './scraper.mjs';
+import { ACTIONS } from './accounts.mjs';
 
 const RX = scraper.RX;
 const NAME = /^[^\u0000-\u001f<>]{1,80}$/;
@@ -37,7 +42,12 @@ export function allowedOrigins(env = nodeEnv()) {
 
 function cors(origin, env) {
   const allowed = allowedOrigins(env);
-  const h = { Vary: 'Origin', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Max-Age': '86400' };
+  const h = {
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+  };
   if (origin && allowed.includes(origin)) h['Access-Control-Allow-Origin'] = origin;
   return h;
 }
@@ -97,13 +107,31 @@ export function route(params) {
  * @param {{method:string, query:URLSearchParams, origin?:string, ip?:string}} req
  * @returns {Promise<{status:number, headers:object, body:string}>}
  */
-export async function handle({ method, query, origin, ip = 'unknown' }, env = nodeEnv()) {
+export async function handle({ method, query, origin, ip = 'unknown', path = '/', body, token }, env = nodeEnv(), { accounts } = {}) {
   const headers = { ...cors(origin, env), 'Content-Type': 'application/json; charset=utf-8' };
   const reply = (status, obj, extra = {}) => ({ status, headers: { ...headers, ...extra }, body: JSON.stringify(obj) });
 
   if (method === 'OPTIONS') return { status: 204, headers, body: '' };
-  if (method !== 'GET') return reply(405, { error: 'GET only' });
   if (origin && !allowedOrigins(env).includes(origin)) return reply(403, { error: 'origin not allowed' });
+
+  // Accounts: POST /u/<action>
+  const m = String(path).match(/\/u\/([a-z_]{2,20})$/);
+  if (m) {
+    if (method !== 'POST') return reply(405, { error: 'POST only' });
+    if (!accounts) return reply(503, { error: 'accounts are not set up on this server' });
+    if (!ACTIONS.has(m[1])) return reply(404, { error: 'unknown action' });
+    // Its own bucket, so searching doesn't hold up syncing
+    if (limited(`u:${ip}`)) return reply(429, { error: 'slow down a little' }, { 'Retry-After': '30' });
+    if (body && typeof body !== 'object') return reply(400, { error: 'bad body' });
+    try {
+      const r = await accounts(m[1], body || {}, token || null);
+      return reply(r.status, r.body, { 'Cache-Control': 'no-store' });
+    } catch (err) {
+      return reply(500, { error: 'accounts unavailable', detail: String(err?.message || err).slice(0, 120) });
+    }
+  }
+
+  if (method !== 'GET') return reply(405, { error: 'GET only' });
   if (query.get('op') === 'ping') return reply(200, { ok: true });
 
   const r = route(query);

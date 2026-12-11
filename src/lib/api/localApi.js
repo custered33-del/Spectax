@@ -137,6 +137,20 @@ export function ensureLocalUser({ id, username } = {}) {
   return clone(me);
 }
 
+/** Your on-device activity, for bringing it into a new account. */
+export async function exportLocal(userId) {
+  await ensureCatalog();
+  const d = getDb();
+  const items = d.interactions
+    .filter((r) => r.user_id === userId)
+    .map((r) => {
+      const v = r.type === 'view' ? null : findVideo(r.video_id);
+      return { video_id: r.video_id, type: r.type, created_at: r.created_at, video: v ? clone(v) : undefined };
+    });
+  const creators = d.secores.filter((r) => r.follower_id === userId && r.creator_key).map((r) => r.creator_key);
+  return { items, creators };
+}
+
 /** Clears your on-device activity (Plus / Save / Iss / history) but keeps your profile. */
 export function resetLocalDb() {
   const d = getDb();

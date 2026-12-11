@@ -71,7 +71,14 @@ function Shell() {
     return (
       <Frame>
         <div className="grid h-full place-items-center">
-          <Logo size={56} />
+          <div className="animate-rise">
+            <div className="relative rounded-[18px] animate-glow">
+              <div className="relative overflow-hidden rounded-[18px]">
+                <Logo size={60} />
+                <span className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/70 to-transparent mix-blend-overlay animate-shine" />
+              </div>
+            </div>
+          </div>
         </div>
       </Frame>
     );
@@ -81,6 +88,7 @@ function Shell() {
     return (
       <Frame>
         <AuthPage />
+        <Toasts />
       </Frame>
     );
   }

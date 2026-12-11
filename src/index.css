@@ -17,6 +17,10 @@
   --animate-pop: pop 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.4);
   --animate-burst: burst 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
   --animate-drift: drift 40s linear infinite;
+  --animate-rise: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-aurora: aurora 18s ease-in-out infinite alternate;
+  --animate-shine: shine 3.2s ease-in-out infinite;
+  --animate-glow: glow 2.8s ease-in-out infinite;
 
   @keyframes sheet-up {
     from { transform: translateY(100%); }
@@ -39,6 +43,30 @@
   @keyframes drift {
     from { transform: translateY(0); }
     to { transform: translateY(-50%); }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(18px) scale(0.98); filter: blur(4px); }
+    to { opacity: 1; transform: none; filter: none; }
+  }
+  @keyframes aurora {
+    0% { transform: translate(-12%, -6%) scale(1) rotate(0deg); }
+    50% { transform: translate(8%, 6%) scale(1.25) rotate(25deg); }
+    100% { transform: translate(14%, -10%) scale(1.05) rotate(-15deg); }
+  }
+  @keyframes shine {
+    0%, 55% { transform: translateX(-140%) skewX(-20deg); }
+    100% { transform: translateX(240%) skewX(-20deg); }
+  }
+  @keyframes glow {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(37 244 238 / 0.0), 0 0 40px 4px rgb(255 59 48 / 0.25); }
+    50% { box-shadow: 0 0 0 10px rgb(37 244 238 / 0.08), 0 0 70px 12px rgb(145 70 255 / 0.35); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }
 
