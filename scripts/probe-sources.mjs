@@ -44,7 +44,7 @@ const trim = (v, d = 0) => {
 // ── X ────────────────────────────────────────────────────
 async function probeX() {
   let firstVideo = null;
-  for (const u of ['Rainmaker1973', 'NASA']) {
+  for (const u of ['Rainmaker1973']) {
     const r = await get(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, { headers: { Referer: 'https://platform.twitter.com/' } });
     if (r.status === 429) say(`x rate limit ${u}`, `retry-after ${r.headers.get('retry-after')} reset ${r.headers.get('x-rate-limit-reset')} remaining ${r.headers.get('x-rate-limit-remaining')} limit ${r.headers.get('x-rate-limit-limit')}`);
     const data = nextData(r.text);
@@ -57,7 +57,7 @@ async function probeX() {
       `x timeline ${u}`,
       `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms: pageProps keys ${Object.keys(data?.props?.pageProps || {}).join(',')}; ${entries.length} entries, ${tweets.length} tweets, ${withVideo.length} video, ${withPhoto.length} photo, newest ${dates[0] ? new Date(dates[0]).toISOString() : '?'}, oldest ${dates.at(-1) ? new Date(dates.at(-1)).toISOString() : '?'}, entry types ${uniq(entries.map((e) => e.type)).join(',')}`,
     );
-    if (tweets[0] && !globalThis.__xs) (globalThis.__xs = 1), sample('x tweet', trim(tweets[0]));
+    if (tweets[0] && !globalThis.__xs) (globalThis.__xs = 1), sample('x tweet', trim(tweets[0])), sample('x entry keys', { entry: Object.keys(entries[0] || {}), content: Object.keys(entries[0]?.content || {}), tweet: Object.keys(tweets[0]) });
     if (!firstVideo && withVideo[0]) {
       firstVideo = withVideo[0];
       sample('x video tweet', trim(firstVideo));
@@ -154,7 +154,7 @@ async function probeTikTokLive() {
   }
 }
 
-for (const [name, fn] of [['TikTok LIVE', probeTikTokLive], ['X', probeX]]) {
+for (const [name, fn] of [['X', probeX]]) {
   try {
     await fn();
   } catch (err) {
