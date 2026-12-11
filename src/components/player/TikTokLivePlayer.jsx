@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import Thumb from '../Thumb.jsx';
 import { PlayIcon, SoundOffIcon, SoundOnIcon } from '../icons.jsx';
 
-const START_MS = 15000; // nothing on screen by then: say so instead of spinning forever
+const START_MS = 20000; // nothing on screen by then: say so instead of spinning forever
 
 /**
  * A TikTok LIVE, played straight from TikTok's stream (no TikTok page or buttons).
- * iPhones and Android play the stream themselves; elsewhere hls.js does it, and if
- * that stream won't come, the other kind TikTok offers (FLV, through mpegts.js).
+ * The FLV stream through mpegts.js first, then the HLS one (the phone's own player,
+ * or hls.js) if that won't come.
  */
 export default function TikTokLivePlayer({ video, muted, onMutedChange, onPlayState }) {
   const ref = useRef(null);
@@ -31,55 +31,74 @@ export default function TikTokLivePlayer({ video, muted, onMutedChange, onPlaySt
       }
       engine = null;
     };
-    const play = () => el.play().catch(() => !cancelled && setState('blocked'));
+    // "blocked" only when the browser wants a tap for sound, not when a switch cut a start short
+    const play = () => el.play().catch((e) => !cancelled && e?.name === 'NotAllowedError' && setState('blocked'));
+
+    // TikTok's FLV stream is the one that answers most reliably (its HLS often times
+    // out), so FLV goes first wherever mpegts.js can play it (MediaSource, or
+    // ManagedMediaSource on iPhones with iOS 17.1+); HLS is the second try.
+    const attempts = [];
+    let watch = null;
+    const next = () => {
+      stop();
+      clearTimeout(watch);
+      if (cancelled) return undefined;
+      const go = attempts.shift();
+      if (!go) return setState('failed');
+      setState('loading');
+      // one that neither plays nor fails (a silent stall): the next kind after a while
+      watch = setTimeout(() => !cancelled && el.readyState < 2 && attempts.length && next(), 9000);
+      return go();
+    };
 
     const tryFlv = async () => {
-      stop();
-      if (!flv) return setState('failed');
       try {
         const { default: mpegts } = await import('mpegts.js');
         if (cancelled) return undefined;
-        if (!mpegts.isSupported()) return setState('failed');
+        if (!mpegts.isSupported()) return next();
         mpegts.LoggingControl.enableAll = false; // its errors are ours to show, not the console's
         const p = mpegts.createPlayer({ type: 'flv', isLive: true, url: flv }, { enableStashBuffer: false, liveBufferLatencyChasing: true });
         engine = p;
-        p.on(mpegts.Events.ERROR, () => !cancelled && setState('failed'));
+        p.on(mpegts.Events.ERROR, () => engine === p && next());
         p.attachMediaElement(el);
         p.load();
-        play();
+        return play();
       } catch {
-        if (!cancelled) setState('failed');
+        return next();
       }
-      return undefined;
     };
 
     const tryHls = async () => {
-      if (!hls) return tryFlv();
       if (el.canPlayType('application/vnd.apple.mpegurl')) {
+        const token = { destroy: () => (el.removeAttribute('src'), el.load()) };
+        engine = token;
         el.src = hls;
-        el.addEventListener('error', tryFlv, { once: true });
+        el.addEventListener('error', () => engine === token && next(), { once: true });
         return play();
       }
       try {
         const { default: Hls } = await import('hls.js/light');
         if (cancelled) return undefined;
-        if (!Hls.isSupported()) return tryFlv();
+        if (!Hls.isSupported()) return next();
         const h = new Hls({ lowLatencyMode: true, maxBufferLength: 12, manifestLoadingMaxRetry: 2 });
         engine = h;
-        h.on(Hls.Events.ERROR, (_, d) => d.fatal && !cancelled && tryFlv());
+        h.on(Hls.Events.ERROR, (_, d) => d.fatal && engine === h && next());
         h.loadSource(hls);
         h.attachMedia(el);
         return play();
       } catch {
-        return tryFlv();
+        return next();
       }
     };
 
-    tryHls();
+    if (flv) attempts.push(tryFlv);
+    if (hls) attempts.push(tryHls);
+    next();
     const t = setTimeout(() => !cancelled && el.readyState < 2 && setState((s) => (s === 'loading' ? 'failed' : s)), START_MS);
     return () => {
       cancelled = true;
       clearTimeout(t);
+      clearTimeout(watch);
       stop();
       el.removeAttribute('src');
       el.load();
