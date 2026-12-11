@@ -542,6 +542,7 @@ function ScrollSlide({
               onError={() => setTtFailed(true)}
               onStall={() => setTtFailed(true)}
               onReady={setTtReady}
+              onNeedsTap={() => setTtGesture(true)}
             />
           )}
 

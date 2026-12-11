@@ -37,7 +37,7 @@ const FULL_PARAMS = {
 };
 
 const TikTokPlayer = forwardRef(function TikTokPlayer(
-  { video, active, muted, variant, onPlayState, onMuteChange, onError, onStall, onProgress, onReady },
+  { video, active, muted, variant, onPlayState, onMuteChange, onError, onStall, onProgress, onReady, onNeedsTap },
   ref,
 ) {
   const frameRef = useRef(null);
@@ -66,12 +66,12 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
   const [startedActive] = useState(active);
   const everActive = useRef(active);
   const latest = useRef({});
-  latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall, onProgress, onReady };
-  // quiet: we muted it ourselves because it wouldn't start with sound
+  latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall, onProgress, onReady, onNeedsTap };
+  // quiet: we muted it ourselves because it wouldn't start with sound (triedQuiet: done once)
   // waitForTap: back on TikTok's start screen, waiting for a tap on its play button
   // ticks / lastTick: how often its clock moved, and when last (to tell a stopped player from a playing one)
   // alive: the frame has said anything at all · ready: TikTok's player said it's ready
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false });
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false, triedQuiet: false });
   const stallTimer = useRef(null);
   const resumeTimer = useRef(null);
   const startTimer = useRef(null);
@@ -191,9 +191,30 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
         case 'onMute':
           L.onMuteChange?.(Boolean(data.value));
           break;
-        case 'onPlayerError':
-          L.onError?.(data.value ?? 'tiktok');
+        case 'onPlayerError': {
+          // "Autoplay error" isn't a broken video: the phone wants a tap first (iPhones
+          // always do inside an embedded player, and in Low Power Mode even for silent ones).
+          // Try without sound once (usually allowed), else ask for a tap.
+          const v = data.value || {};
+          if (v.errorCode === 3002 || /autoplay/i.test(String(v.errorType || ''))) {
+            if (!L.active || state.current.playing) break;
+            if (!state.current.quiet && !state.current.triedQuiet) {
+              state.current.triedQuiet = true;
+              state.current.quiet = true;
+              send('mute');
+              send('play');
+              L.onMuteChange?.(true);
+            } else {
+              // A tap on its own play button counts as permission, sound included
+              state.current.quiet = false;
+              if (!L.muted) send('unMute');
+              L.onNeedsTap?.();
+            }
+            break;
+          }
+          L.onError?.(v.errorType || v.errorCode || data.value || 'tiktok');
           break;
+        }
         default:
       }
     };
