@@ -9,6 +9,8 @@
  *   GET ?op=channel&platform=youtube&id=… UC… id, @handle or a channel's name
  *   GET ?op=channel&platform=tiktok&id=…  TikTok username
  *   GET ?op=related&v=…                   videos YouTube shows next to one
+ *   GET ?op=live[&q=…]                    YouTube streams live right now (on a subject)
+ *   GET ?op=live&platform=tiktok          TikTok LIVEs on now (from a fixed list of accounts)
  *
  *   POST /u/<action>  {…}                  accounts (server/accounts.mjs): sign in, sync,
  *                                         device links, friends, comments. Token in
@@ -24,6 +26,7 @@ import { ACTIONS } from './accounts.mjs';
 const RX = scraper.RX;
 const NAME = /^[^\u0000-\u001f<>]{1,80}$/;
 const CACHE_MS = 10 * 60 * 1000;
+const LIVE_CACHE_MS = 3 * 60 * 1000; // who's live changes by the minute
 const RATE = { windowMs: 60 * 1000, max: 120 }; // one search asks several things (accounts, Shorts, more pages)
 const DEFAULT_ORIGINS = ['https://custered33-del.github.io', 'http://localhost:5173', 'http://localhost:4173'];
 
@@ -99,7 +102,15 @@ export function route(params) {
     if (!RX.videoId.test(v)) return { error: 'bad video id' };
     return { key: `rel:${v}`, run: () => scraper.related(v) };
   }
-  return { error: 'op: search, accounts, more, channel or related' };
+  if (op === 'live') {
+    const platform = params.get('platform') || 'youtube';
+    if (platform === 'tiktok') return { key: 'live:tiktok', ttl: LIVE_CACHE_MS, run: () => scraper.tiktokLive() };
+    if (platform !== 'youtube') return { error: 'platform: youtube or tiktok' };
+    const q = String(params.get('q') || '').trim();
+    if (q && (q.length > 100 || !NAME.test(q))) return { error: 'q: 1–100 characters' };
+    return { key: `live:yt:${q.toLowerCase()}`, ttl: LIVE_CACHE_MS, run: () => scraper.liveNow(q) };
+  }
+  return { error: 'op: search, accounts, more, channel, related or live' };
 }
 
 /**
@@ -139,7 +150,9 @@ export async function handle({ method, query, origin, ip = 'unknown', path = '/'
 
   const now = Date.now();
   const hit = cache.get(r.key);
-  if (hit && now - hit.at < CACHE_MS) return { status: 200, headers: { ...headers, 'Cache-Control': 'public, max-age=300' }, body: hit.body };
+  const ttl = r.ttl || CACHE_MS;
+  const maxAge = `public, max-age=${Math.round(Math.min(ttl, 300000) / 1000)}`;
+  if (hit && now - hit.at < ttl) return { status: 200, headers: { ...headers, 'Cache-Control': maxAge }, body: hit.body };
   if (limited(ip, now)) return reply(429, { error: 'slow down a little' }, { 'Retry-After': '30' });
 
   try {
@@ -148,7 +161,7 @@ export async function handle({ method, query, origin, ip = 'unknown', path = '/'
     const body = JSON.stringify(data);
     cache.set(r.key, { at: now, body });
     if (cache.size > 500) cache.delete(cache.keys().next().value);
-    return { status: 200, headers: { ...headers, 'Cache-Control': 'public, max-age=300' }, body };
+    return { status: 200, headers: { ...headers, 'Cache-Control': maxAge }, body };
   } catch (err) {
     return reply(502, { error: 'source unavailable', detail: String(err?.message || err).slice(0, 120) });
   }

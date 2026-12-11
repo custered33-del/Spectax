@@ -1,7 +1,7 @@
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import { SOURCES } from '../lib/sources.js';
 
-const DOT = { tiktok: '#25F4EE', shorts: '#FF3B30', youtube: '#FF3B30', twitch: '#9146FF' };
+const DOT = { tiktok: '#25F4EE', shorts: '#FF3B30', youtube: '#FF3B30', twitch: '#9146FF', lives: '#FF2D55', x: '#E7E9EA' };
 
 /** A plain on/off switch. */
 export function Switch({ on, onChange, label }) {

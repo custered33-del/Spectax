@@ -25,7 +25,7 @@ const fmt = (s) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 
-export default function LongPlayer({ video, aspect = 16 / 9, muted, onMutedChange, onPlayState, onEnded, onError, next, onNext }) {
+export default function LongPlayer({ video, aspect = 16 / 9, muted, onMutedChange, onPlayState, onEnded, onError, next, onNext, live = false }) {
   const boxRef = useRef(null);
   const hostRef = useRef(null);
   const playerRef = useRef(null);
@@ -201,6 +201,7 @@ export default function LongPlayer({ video, aspect = 16 / 9, muted, onMutedChang
   };
 
   const seekBy = (d) => {
+    if (live) return; // a live stream plays at the live edge
     const to = Math.max(0, Math.min((call('getCurrentTime') || 0) + d, duration || Infinity));
     call('seekTo', to, true);
     setTime(to);
@@ -406,45 +407,55 @@ export default function LongPlayer({ video, aspect = 16 / 9, muted, onMutedChang
             className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 to-transparent px-3 pt-8 pb-2 transition-opacity duration-200 ${chrome ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
             onPointerUp={(e) => e.stopPropagation()}
           >
-            <div className="relative h-5">
-              <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20">
-                <div className="absolute inset-y-0 left-0 rounded-full bg-white/30" style={{ width: `${loaded * 100}%` }} />
-                <div className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${pct}%` }} />
+            {live ? (
+              <div className="flex h-5 items-center">
+                <span className="rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em]">LIVE</span>
               </div>
-              <div className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" style={{ left: `${pct}%` }} />
-              <input
-                type="range"
-                min={0}
-                max={duration || 0}
-                step={0.1}
-                value={shown}
-                aria-label="Seek"
-                onPointerDown={() => clearTimeout(hideTimer.current)}
-                onChange={(e) => setScrub(Number(e.target.value))}
-                onPointerUp={(e) => {
-                  call('seekTo', Number(e.currentTarget.value), true);
-                  setTime(Number(e.currentTarget.value));
-                  setScrub(null);
-                  poke();
-                }}
-                onKeyUp={(e) => {
-                  call('seekTo', Number(e.currentTarget.value), true);
-                  setScrub(null);
-                }}
-                className="absolute inset-0 size-full cursor-pointer opacity-0"
-              />
-            </div>
+            ) : (
+              <div className="relative h-5">
+                <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20">
+                  <div className="absolute inset-y-0 left-0 rounded-full bg-white/30" style={{ width: `${loaded * 100}%` }} />
+                  <div className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${pct}%` }} />
+                </div>
+                <div className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" style={{ left: `${pct}%` }} />
+                <input
+                  type="range"
+                  min={0}
+                  max={duration || 0}
+                  step={0.1}
+                  value={shown}
+                  aria-label="Seek"
+                  onPointerDown={() => clearTimeout(hideTimer.current)}
+                  onChange={(e) => setScrub(Number(e.target.value))}
+                  onPointerUp={(e) => {
+                    call('seekTo', Number(e.currentTarget.value), true);
+                    setTime(Number(e.currentTarget.value));
+                    setScrub(null);
+                    poke();
+                  }}
+                  onKeyUp={(e) => {
+                    call('seekTo', Number(e.currentTarget.value), true);
+                    setScrub(null);
+                  }}
+                  className="absolute inset-0 size-full cursor-pointer opacity-0"
+                />
+              </div>
+            )}
             <div className="flex items-center gap-1 text-[11px] font-medium tabular-nums">
-              <span className="text-white/90">
-                {fmt(shown)} <span className="text-white/45">/ {fmt(duration)}</span>
-              </span>
+              {!live && (
+                <span className="text-white/90">
+                  {fmt(shown)} <span className="text-white/45">/ {fmt(duration)}</span>
+                </span>
+              )}
               <span className="flex-1" />
               <button type="button" onClick={() => (onMutedChange?.(!muted), poke())} aria-label={muted ? 'Sound on' : 'Mute'} className="grid size-9 place-items-center">
                 {muted ? <SoundOffIcon size={18} /> : <SoundOnIcon size={18} />}
               </button>
-              <button type="button" onClick={cycleSpeed} aria-label="Playback speed" className="h-9 min-w-10 rounded-full px-2 text-[12px] font-semibold">
-                {speed}×
-              </button>
+              {!live && (
+                <button type="button" onClick={cycleSpeed} aria-label="Playback speed" className="h-9 min-w-10 rounded-full px-2 text-[12px] font-semibold">
+                  {speed}×
+                </button>
+              )}
               <button type="button" onClick={toggleFull} aria-label={full ? 'Exit full screen' : 'Full screen'} className="grid size-9 place-items-center">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   {full ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}

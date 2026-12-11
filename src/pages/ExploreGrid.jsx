@@ -4,6 +4,7 @@ import { useSpectax } from '../context/SpectaxContext.jsx';
 import TopSwitcher from '../components/TopSwitcher.jsx';
 import VideoSections, { ShortShelf } from '../components/VideoSections.jsx';
 import SearchResults from '../components/SearchResults.jsx';
+import LiveTab, { LiveShelf } from '../components/LiveNow.jsx';
 import { SearchIcon } from '../components/icons.jsx';
 import { rankTrending } from '../lib/ranking.js';
 
@@ -14,6 +15,7 @@ function chipsFor(sources) {
   return [
     { id: 'foryou', label: 'For You' },
     { id: 'trending', label: 'Trending' },
+    (sources.lives || sources.twitch) && { id: 'live', label: 'Live' },
     vertical && { id: 'shorts', label: shortsLabel },
     sources.youtube && { id: 'youtube', label: 'YouTube' },
     sources.twitch && { id: 'twitch', label: 'Twitch' },
@@ -103,6 +105,8 @@ export default function ExploreGrid() {
 
       {searching ? (
         <SearchResults query={query} />
+      ) : chip === 'live' ? (
+        <LiveTab />
       ) : !ready ? (
         <div className="grid grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6 gap-3 p-3">
           {Array.from({ length: 6 }, (_, i) => (
@@ -116,6 +120,7 @@ export default function ExploreGrid() {
         </div>
       ) : (
         <>
+          {chip === 'foryou' && <LiveShelf />}
           {shelf.length > 0 && <ShortShelf videos={shelf} title="Shorts for you" />}
           {shelf.length > 0 && <h2 className="px-4 pt-6 text-[13px] font-semibold tracking-tight">Watch</h2>}
           <VideoSections

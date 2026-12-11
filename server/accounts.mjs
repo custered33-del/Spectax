@@ -76,7 +76,7 @@ export function migrate(db) {
 }
 
 /** Settings that follow you to every device. Only known keys, only true/false. */
-const SOURCE_KEYS = ['tiktok', 'shorts', 'youtube', 'twitch'];
+const SOURCE_KEYS = ['tiktok', 'shorts', 'youtube', 'twitch', 'lives', 'x'];
 export function cleanPrefs(p) {
   const out = {};
   if (p && typeof p.sources === 'object' && p.sources) {

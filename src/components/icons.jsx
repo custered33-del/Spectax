@@ -162,7 +162,7 @@ export const GoogleIcon = ({ size = 18 }) => (
 
 /** Tiny platform glyphs (used only inside the info drawer / grid meta). */
 export const PlatformDot = ({ platform }) => {
-  const color = platform === 'youtube' ? '#FF3B30' : platform === 'twitch' ? '#9146FF' : '#25F4EE';
+  const color = platform === 'youtube' ? '#FF3B30' : platform === 'twitch' ? '#9146FF' : platform === 'x' ? '#E7E9EA' : '#25F4EE';
   return <span className="inline-block size-1.5 rounded-full" style={{ background: color }} aria-hidden />;
 };
 

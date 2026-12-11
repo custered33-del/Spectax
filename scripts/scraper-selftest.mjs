@@ -1,11 +1,11 @@
 /**
  * Runs the live scraper (server/scraper.mjs) against the real YouTube and TikTok
  * and prints what it found, so a CI log shows whether search, Shorts search,
- * account finding, "more", channels and related videos still work. Exits 1 if the search finds nothing at all.
+ * account finding, "more", channels, related videos and lives still work. Exits 1 if the search finds nothing at all.
  *
  *   node scripts/scraper-selftest.mjs
  */
-import { search, accounts, more, channel, related } from '../server/scraper.mjs';
+import { search, accounts, more, channel, related, liveNow, tiktokLive } from '../server/scraper.mjs';
 
 const say = (title, msg) => console.log(process.env.GITHUB_ACTIONS ? `::notice title=${title}::${msg}` : `${title}: ${msg}`);
 const warn = (title, msg) => console.log(process.env.GITHUB_ACTIONS ? `::warning title=${title}::${msg}` : `WARN ${title}: ${msg}`);
@@ -79,6 +79,33 @@ const n = await step('search by name', () => channel('youtube', 'Veritasium'));
 if (n.out) say('channel by name "Veritasium"', `${n.out.channel?.id} · ${n.out.videos.length} videos`);
 
 // The deployed API itself (Cloudflare Worker), asked the way the app asks it
+// Lives: YouTube streams on air, TikTok LIVEs (and whether a TikTok stream answers outside TikTok)
+const yl = await step('YouTube lives', () => liveNow(''));
+if (yl.out) (yl.out.lives.length ? say : warn)('YouTube lives', `${yl.out.lives.length} on air in ${yl.ms} ms: ${yl.out.lives.slice(0, 3).map((l) => `${l.creator} (${l.viewers} watching)`).join(' | ')}`);
+const tl = await step('TikTok lives', () => tiktokLive());
+if (tl.out) {
+  say('TikTok lives', `${tl.out.lives.length} live from the account list in ${tl.ms} ms: ${tl.out.lives.map((l) => `${l.creator} (${l.viewers})`).join(', ') || 'none right now'}`);
+  const first = tl.out.lives[0];
+  for (const [kind, url] of first ? [['hls', first.stream.hls], ['flv', first.stream.flv]] : []) {
+    if (!url) continue;
+    const ctrl = new AbortController();
+    const t0 = Date.now();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, headers: { Origin: 'https://custered33-del.github.io' } });
+      const reader = res.body.getReader();
+      const { value } = await reader.read(); // the first bytes are enough: a live stream never ends
+      ctrl.abort();
+      const head = new TextDecoder().decode(value?.slice(0, 16) || new Uint8Array()).replace(/\s+/g, ' ');
+      (res.ok ? say : warn)(`TikTok live stream ${kind}`, `HTTP ${res.status} in ${Date.now() - t0} ms, CORS ${res.headers.get('access-control-allow-origin') || 'none'}, starts "${head}"`);
+    } catch (err) {
+      warn(`TikTok live stream ${kind}`, `no answer in ${Date.now() - t0} ms (${err?.name || err})`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 const API_URL = process.env.API_URL;
 if (API_URL) {
   const ask = async (params) => {
@@ -115,6 +142,18 @@ if (API_URL) {
         const m = await ask({ op: 'more', token: r.j.next });
         say('live API more', `HTTP ${m.status}: ${(m.j.videos || []).length} more videos in ${m.ms} ms`);
       }
+    } catch (err) {
+      warn(`live API ${label}`, `failed: ${err?.message || err}`);
+    }
+  }
+  for (const [label, params] of [
+    ['YouTube lives', { op: 'live' }],
+    ['TikTok lives', { op: 'live', platform: 'tiktok' }],
+  ]) {
+    try {
+      const r = await ask(params);
+      const l = r.j.lives || [];
+      (r.status === 200 ? say : warn)(`live API ${label}`, `HTTP ${r.status}, CORS ${r.cors || 'missing'}: ${l.length} on air in ${r.ms} ms${l[0] ? ` · ${l[0].creator}: ${String(l[0].title).slice(0, 40)}` : ''}${r.status >= 400 ? ' · ' + r.text.slice(0, 160) : ''}`);
     } catch (err) {
       warn(`live API ${label}`, `failed: ${err?.message || err}`);
     }

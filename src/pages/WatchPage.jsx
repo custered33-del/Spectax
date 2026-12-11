@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSpectax } from '../context/SpectaxContext.jsx';
 import VideoPlayer from '../components/player/VideoPlayer.jsx';
 import LongPlayer from '../components/player/LongPlayer.jsx';
+import TikTokLivePlayer from '../components/player/TikTokLivePlayer.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import { compact, timeAgo } from '../lib/format.js';
 import { ActionBar } from '../components/ActionButtons.jsx';
@@ -15,6 +16,7 @@ import { useWatchTimer } from '../hooks/useWatchTimer.js';
 import { creatorKey, platformLabel, twitchLabel } from '../lib/platforms.js';
 import { channelPath, live, liveEnabled } from '../lib/liveApi.js';
 import { requestFeedJump } from '../lib/feedJump.js';
+import { findLive, isLiveId, lookUpLive } from '../lib/lives.js';
 
 /**
  * Distraction-free in-app player for long videos and Twitch. A Short or a
@@ -28,8 +30,12 @@ export default function WatchPage() {
   const [missing, setMissing] = useState(false);
   const [playing, setPlaying] = useState(null);
   const [related, setRelated] = useState([]);
-  const video = videosById.get(id);
+  // A live isn't in the catalog: it comes from who's live now (looked up again after a reload)
+  const liveId = isLiveId(id);
+  const [liveVideo, setLiveVideo] = useState(() => (liveId ? findLive(id) : null));
+  const video = liveId ? liveVideo : videosById.get(id);
   const isShort = video?.format === 'short';
+  const isLive = video?.format === 'live';
 
   useEffect(() => {
     if (isShort && requestFeedJump([video])) navigate('/', { replace: true });
@@ -52,7 +58,16 @@ export default function WatchPage() {
   useEffect(() => {
     setMissing(false);
     setPlaying(null);
+    if (liveId) {
+      let on = true;
+      setLiveVideo(findLive(id));
+      lookUpLive(id).then((v) => on && (v ? setLiveVideo(v) : setMissing(true)));
+      return () => {
+        on = false;
+      };
+    }
     if (ready && !videosById.has(id)) fetchVideo(id).then((v) => !v && setMissing(true)).catch(() => setMissing(true));
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, ready]);
 
@@ -60,12 +75,13 @@ export default function WatchPage() {
     document.querySelector('[data-watch-scroll]')?.scrollTo({ top: 0 });
   }, [id]);
 
-  useWatchTimer({ key: id, active: Boolean(video), playing, onThreshold: () => video && trackView(video) });
+  // Lives aren't in your history (they end): no views counted, no Plus / Save
+  useWatchTimer({ key: id, active: Boolean(video) && !isLive, playing, onThreshold: () => video && trackView(video) });
 
   const ranked = useMemo(
     () =>
       video
-        ? buildFeed({ format: video.format === 'long' ? 'long' : 'all', limit: 12, exclude: new Set([video.id]) })
+        ? buildFeed({ format: video.format === 'long' || video.format === 'live' ? 'long' : 'all', limit: 12, exclude: new Set([video.id]) })
         : [],
     // Rank once per video so the list doesn't reshuffle while you watch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -76,14 +92,14 @@ export default function WatchPage() {
     if (!video) return [];
     const seen = new Set([video.id]);
     const out = [];
-    const rel = related.filter((v) => v.format === video.format && !hiddenCreators.has(creatorKey(v.creator)));
+    const rel = related.filter((v) => (v.format === video.format || (isLive && v.format === 'long')) && !hiddenCreators.has(creatorKey(v.creator)));
     for (const item of [...rel.slice(0, 10).map((v) => ({ video: v })), ...ranked]) {
       if (seen.has(item.video.id)) continue;
       seen.add(item.video.id);
       out.push(item);
     }
     return out.slice(0, 20);
-  }, [video, related, ranked, hiddenCreators]);
+  }, [video, related, ranked, hiddenCreators, isLive]);
 
   const next = upNext[0]?.video;
   const playNext = useCallback(() => next && navigate(`/watch/${next.id}`, { replace: true }), [next, navigate]);
@@ -95,7 +111,7 @@ export default function WatchPage() {
     return (
       <div className="grid h-full place-items-center px-10 text-center">
         <div className="space-y-3">
-          <p className="text-sm font-medium">This video isn’t on Spectax.</p>
+          <p className="text-sm font-medium">{liveId ? 'This live has ended.' : 'This video isn’t on Spectax.'}</p>
           <Link to="/explore" className="text-xs text-dim underline">
             Back to Explore
           </Link>
@@ -123,7 +139,9 @@ export default function WatchPage() {
 
       <div className={isShort ? 'flex justify-center bg-black' : 'bg-black'}>
         <div className={`relative overflow-hidden bg-black ${isShort ? 'aspect-[9/16] h-[70dvh] max-w-full @3xl:h-[82dvh]' : 'aspect-video w-full @3xl:mx-auto @3xl:w-[min(100%,calc(80dvh*16/9))]'}`}>
-          {video?.platform === 'youtube' ? (
+          {video?.platform === 'tiktok' && isLive ? (
+            <TikTokLivePlayer key={video.id} video={video} muted={muted} onMutedChange={setMuted} onPlayState={setPlaying} />
+          ) : video?.platform === 'youtube' ? (
             <LongPlayer
               key={video.id}
               video={video}
@@ -131,8 +149,9 @@ export default function WatchPage() {
               muted={muted}
               onMutedChange={setMuted}
               onPlayState={setPlaying}
-              next={next}
-              onNext={playNext}
+              next={isLive ? null : next}
+              onNext={isLive ? null : playNext}
+              live={isLive}
             />
           ) : video ? (
             <VideoPlayer video={video} active muted={false} variant="full" onPlayState={setPlaying} />
@@ -146,10 +165,16 @@ export default function WatchPage() {
         <div className="space-y-5 px-4 pt-4 pb-10">
           <div className="space-y-2">
             <h1 className="text-[17px] font-semibold leading-snug">{video.title || 'Untitled'}</h1>
-            {video.views > 0 && (
-              <p className="text-xs text-dim">
-                {compact(video.views)} views · {timeAgo(video.created_at)} ago
+            {isLive ? (
+              <p className="flex items-center gap-1.5 text-xs text-dim">
+                <span className="size-1.5 rounded-full bg-red-500" aria-hidden /> Live now{video.viewers > 0 && ` · ${compact(video.viewers)} watching`}
               </p>
+            ) : (
+              video.views > 0 && (
+                <p className="text-xs text-dim">
+                  {compact(video.views)} views · {timeAgo(video.created_at)} ago
+                </p>
+              )
             )}
             <RepostedTag users={friendRepostMap.get(video.id)} />
           </div>
@@ -175,7 +200,7 @@ export default function WatchPage() {
             {video.creator && <SecoreButton creator={video.creator} />}
           </div>
 
-          <ActionBar video={video} />
+          {!isLive && <ActionBar video={video} />}
 
           {video.tags?.length > 0 && (
             <div className="flex flex-wrap gap-2">

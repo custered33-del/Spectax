@@ -185,7 +185,7 @@ test('Choose settings follow the account to every device, only known on/off valu
   const b = await run(db, 'login', { username: 'choosy', pass: P('c'), device: 'TV', kind: 'tv' });
   assert.deepEqual((await run(db, 'state', {}, { token: b.body.token })).body.prefs, { sources: { shorts: false, twitch: false } });
   // Everything off isn't kept (the app always keeps one on)
-  await run(db, 'set_prefs', { sources: { tiktok: false, shorts: false, youtube: false, twitch: false } }, { token });
+  await run(db, 'set_prefs', { sources: { tiktok: false, shorts: false, youtube: false, twitch: false, lives: false, x: false } }, { token });
   assert.deepEqual((await run(db, 'state', {}, { token })).body.prefs.sources, { shorts: false, twitch: false });
   assert.equal((await run(db, 'set_prefs', { sources: { tiktok: false } })).status, 401);
   // Gone with the account

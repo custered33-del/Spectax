@@ -11,6 +11,7 @@ const TT = 'TikTok';
 
 /** Default meta line: "1.2M views · 3d" */
 function autoMeta(video) {
+  if (video.format === 'live') return video.viewers > 0 ? `${compact(video.viewers)} watching` : 'Live now';
   const live = video.platform === 'twitch' && parseTwitchId(video.video_id).kind === 'channel';
   if (live) return 'Twitch channel';
   if (!(video.views > 0)) return '';
@@ -24,7 +25,7 @@ function autoMeta(video) {
  */
 export default function VideoCard({ video, repostedBy, meta, list }) {
   const navigate = useNavigate();
-  const live = video.platform === 'twitch' && parseTwitchId(video.video_id).kind === 'channel';
+  const live = video.format === 'live' || (video.platform === 'twitch' && parseTwitchId(video.video_id).kind === 'channel');
   const line = meta ?? autoMeta(video);
 
   if (video.format === 'short') {

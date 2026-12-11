@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageJson, innertubeConfig, parseCount, parseAgo, parseLength, videosFromData, channelsFromData, channelMeta, continuationToken } from '../server/parse.mjs';
+import { pageJson, innertubeConfig, parseCount, parseAgo, parseLength, videosFromData, channelsFromData, channelMeta, continuationToken, liveFromData } from '../server/parse.mjs';
 import { route, handle, _reset } from '../server/http.mjs';
 import { closeness, tiktokGuesses, tiktokUsersIn } from '../server/scraper.mjs';
 
@@ -142,6 +142,33 @@ test('the API only accepts well-formed requests', () => {
   assert.ok(q({ op: 'search', q: 'cats', type: 'https://evil.example' }).error);
   assert.ok(q({ op: 'accounts', q: 'zach king' }).run);
   assert.ok(q({ op: 'accounts', q: '<script>' }).error);
+  assert.ok(q({ op: 'live' }).run);
+  assert.ok(q({ op: 'live', q: 'minecraft' }).run);
+  assert.ok(q({ op: 'live', platform: 'tiktok' }).run);
+  assert.ok(q({ op: 'live', platform: 'https://evil.example' }).error);
+  assert.ok(q({ op: 'live', q: '<b>' }).error);
+  assert.equal(q({ op: 'live' }).ttl, 3 * 60 * 1000);
+});
+
+test('live search: only what is on air now, with how many are watching', () => {
+  const vr = (id, extra) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: `Stream ${id}` }] }, ownerText: { runs: [{ text: 'CBS News', navigationEndpoint: { browseEndpoint: { browseId: CH, canonicalBaseUrl: '/@CBSNews' } } }] }, ...extra } });
+  const live = { badges: [{ metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_LIVE_NOW', label: 'LIVE' } }], viewCountText: { runs: [{ text: '1,233' }, { text: ' watching' }] } };
+  const page = {
+    contents: [
+      vr('aaaaaaaaaaa', live),
+      vr('bbbbbbbbbbb', { viewCountText: { simpleText: '2.1M views' } }), // a past stream
+      vr('ccccccccccc', { thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'LIVE', text: { simpleText: 'LIVE' } } }], viewCountText: { simpleText: '12K watching' } }),
+      vr('aaaaaaaaaaa', live),
+    ],
+  };
+  const found = liveFromData(page);
+  assert.deepEqual(
+    found.map((v) => [v.video_id, v.viewers, v.creator, v.channel_id, v.handle]),
+    [
+      ['aaaaaaaaaaa', 1233, 'CBS News', CH, '@CBSNews'],
+      ['ccccccccccc', 12000, 'CBS News', CH, '@CBSNews'],
+    ],
+  );
 });
 
 test('search knows which accounts are named like the query', () => {

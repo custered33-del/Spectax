@@ -11,8 +11,10 @@ export function creatorKey(creator = '') {
 }
 
 export function platformLabel(platform, format) {
+  if (format === 'live') return platform === 'tiktok' ? 'TikTok LIVE' : 'YouTube Live';
   if (platform === 'youtube') return format === 'short' ? 'YouTube Shorts' : 'YouTube';
   if (platform === 'tiktok') return 'TikTok';
+  if (platform === 'x') return 'X';
   if (platform === 'twitch') return 'Twitch';
   return platform;
 }

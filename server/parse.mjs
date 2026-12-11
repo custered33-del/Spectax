@@ -191,6 +191,26 @@ export function videosFromData(data, { now = Date.now() } = {}) {
   return [...out.values()];
 }
 
+/**
+ * Streams that are live right now, from a search with YouTube's "Live" filter:
+ * only those with YouTube's LIVE NOW badge (the filter also lets in premieres and
+ * past streams). → [{ video_id, title, creator, channel_id, handle, viewers }]
+ */
+export function liveFromData(data) {
+  const out = new Map();
+  walk(data, (n) => {
+    const r = n.videoRenderer;
+    if (!r?.videoId) return true;
+    const badge = (r.badges || []).some((b) => b?.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW');
+    const overlay = (r.thumbnailOverlays || []).some((o) => o?.thumbnailOverlayTimeStatusRenderer?.style === 'LIVE');
+    if ((badge || overlay) && VIDEO_ID.test(r.videoId) && !out.has(r.videoId)) {
+      out.set(r.videoId, { video_id: r.videoId, title: text(r.title), ...owner(r), viewers: parseCount(text(r.viewCountText)) });
+    }
+    return false;
+  });
+  return [...out.values()];
+}
+
 /** Channels listed in a page (search results, featured channels, the channels tab). */
 export function channelsFromData(data) {
   const out = new Map();

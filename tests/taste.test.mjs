@@ -120,12 +120,17 @@ test('Choose: sources, filtering, and never all off', () => {
   assert.equal(sourceOf({ platform: 'youtube', format: 'short' }), 'shorts');
   assert.equal(sourceOf({ platform: 'youtube', format: 'long' }), 'youtube');
   assert.equal(sourceOf({ platform: 'twitch', format: 'long' }), 'twitch');
+  assert.equal(sourceOf({ platform: 'youtube', format: 'live' }), 'lives');
+  assert.equal(sourceOf({ platform: 'tiktok', format: 'live' }), 'lives');
+  assert.equal(sourceOf({ platform: 'x', format: 'post' }), 'x');
   const s = normalizeSources({ shorts: false, twitch: false, bogus: false });
-  assert.deepEqual(s, { tiktok: true, shorts: false, youtube: true, twitch: false });
+  assert.deepEqual(s, { tiktok: true, shorts: false, youtube: true, twitch: false, lives: true, x: true });
   const ok = allowedBy(s);
   assert.equal(ok({ platform: 'youtube', format: 'short' }), false);
   assert.equal(ok({ platform: 'youtube', format: 'long' }), true);
   assert.equal(ok({ platform: 'tiktok', format: 'short' }), true);
-  assert.deepEqual(normalizeSources({ tiktok: false, shorts: false, youtube: false, twitch: false }), { tiktok: true, shorts: true, youtube: true, twitch: true });
+  assert.deepEqual(normalizeSources({ tiktok: false, shorts: false, youtube: false, twitch: false, lives: false, x: false }), { tiktok: true, shorts: true, youtube: true, twitch: true, lives: true, x: true });
+  // Older saved choices (before Lives and X) keep everything new switched on
+  assert.deepEqual(normalizeSources({ tiktok: false, shorts: false, youtube: false, twitch: false }), { tiktok: false, shorts: false, youtube: false, twitch: false, lives: true, x: true });
   assert.equal(hasVerticalSource({ tiktok: false, shorts: false }), false);
 });

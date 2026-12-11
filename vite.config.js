@@ -19,14 +19,16 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'manifest.json', 'icons/*.png'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,json}'],
-        globIgnores: ['**/catalog*.json', '**/channels.json'], // refreshed every few hours → network-first below
+        // catalogs: refreshed every few hours → network-first below. Stream players: only
+        // downloaded when you open a TikTok LIVE, not installed with the app
+        globIgnores: ['**/catalog*.json', '**/channels.json', '**/x.json', '**/hls*.js', '**/mpegts*.js'],
         navigateFallback: `${base}index.html`,
         // Never hijack Supabase auth / OAuth callbacks.
         navigateFallbackDenylist: [/\/auth\/v1/, /\/rest\/v1/, /\/functions\/v1/],
         runtimeCaching: [
           {
             // The live catalog: always try for the newest build, fall back offline
-            urlPattern: ({ url }) => /\/catalog(-\d+)?\.json$/.test(url.pathname),
+            urlPattern: ({ url }) => /\/(catalog(-\d+)?|x)\.json$/.test(url.pathname),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'spectax-catalog',
@@ -35,11 +37,15 @@ export default defineConfig({
             },
           },
           {
-            // Video thumbnails (YouTube, Twitch, TikTok CDNs)
-            urlPattern: ({ url }) =>
-              /(^|\.)ytimg\.com$/.test(url.hostname) ||
-              /(^|\.)jtvnw\.net$/.test(url.hostname) ||
-              /tiktokcdn/.test(url.hostname),
+            // Pictures only (thumbnails on YouTube, Twitch, TikTok and X's CDNs): never a live
+            // stream on the same CDN, nor a live stream's picture, which changes all the time
+            urlPattern: ({ url, request }) =>
+              request.destination === 'image' &&
+              !/_live\.jpg$/.test(url.pathname) &&
+              (/(^|\.)ytimg\.com$/.test(url.hostname) ||
+                /(^|\.)jtvnw\.net$/.test(url.hostname) ||
+                /(^|\.)twimg\.com$/.test(url.hostname) ||
+                /tiktokcdn/.test(url.hostname)),
             handler: 'CacheFirst',
             options: {
               cacheName: 'spectax-thumbnails',

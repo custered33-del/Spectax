@@ -7,15 +7,19 @@ export const SOURCES = Object.freeze([
   { id: 'tiktok', label: 'TikTok', hint: 'TikTok videos in the swipe feed' },
   { id: 'shorts', label: 'YouTube Shorts', hint: 'Short vertical YouTube videos' },
   { id: 'youtube', label: 'YouTube videos', hint: 'Normal, longer YouTube videos' },
-  { id: 'twitch', label: 'Twitch', hint: 'Live streams' },
+  { id: 'twitch', label: 'Twitch', hint: 'Twitch channels' },
+  { id: 'lives', label: 'Lives', hint: 'YouTube and TikTok streams on air now' },
+  { id: 'x', label: 'X posts', hint: 'Posts and videos from X' },
 ]);
 
 export const SOURCE_IDS = SOURCES.map((s) => s.id);
 export const ALL_ON = Object.freeze(Object.fromEntries(SOURCE_IDS.map((id) => [id, true])));
 
-/** tiktok · shorts (YouTube Shorts) · youtube (YouTube videos) · twitch */
+/** tiktok · shorts (YouTube Shorts) · youtube (YouTube videos) · twitch · lives · x */
 export function sourceOf(v) {
   if (!v) return null;
+  if (v.format === 'live') return 'lives';
+  if (v.platform === 'x') return 'x';
   if (v.platform === 'tiktok') return 'tiktok';
   if (v.platform === 'twitch') return 'twitch';
   if (v.platform === 'youtube') return v.format === 'short' ? 'shorts' : 'youtube';

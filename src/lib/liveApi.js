@@ -43,7 +43,30 @@ async function call(params, { signal } = {}) {
   return shape(await res.json());
 }
 
+const isHttps = (u) => typeof u === 'string' && /^https:\/\/[\w.-]+\//.test(u);
+const okLive = (v) =>
+  v &&
+  v.format === 'live' &&
+  typeof v.creator === 'string' &&
+  v.creator.length > 0 &&
+  ((v.platform === 'youtube' && /^[\w-]{11}$/.test(v.video_id)) ||
+    (v.platform === 'tiktok' && /^\d{8,25}$/.test(v.video_id) && v.stream && (isHttps(v.stream.hls) || isHttps(v.stream.flv))));
+
+/** Streams on air now: YouTube (optionally about something) or TikTok LIVE. */
+async function liveNow({ platform = 'youtube', q = '', signal } = {}) {
+  if (!liveEnabled) return [];
+  const url = new URL(BASE);
+  url.searchParams.set('op', 'live');
+  if (platform !== 'youtube') url.searchParams.set('platform', platform);
+  if (q) url.searchParams.set('q', q);
+  const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error('Lives didn’t load, try again');
+  const j = await res.json();
+  return (Array.isArray(j.lives) ? j.lives : []).filter(okLive);
+}
+
 export const live = {
+  now: liveNow,
   search: (q, opts = {}) => call({ op: 'search', q, ...(opts.type ? { type: opts.type } : {}) }, opts),
   /** Every YouTube / TikTok account with that name or a close one (TikTok ones with videos). */
   accounts: (q, opts) => call({ op: 'accounts', q }, opts),

@@ -14,7 +14,7 @@
  * Only ever fetches fixed YouTube / TikTok URLs built from validated ids (and two
  * fixed web-search pages, to find TikTok accounts): never a URL a caller supplies.
  */
-import { pageJson, innertubeConfig, videosFromData, channelsFromData, channelMeta, continuationToken } from './parse.mjs';
+import { pageJson, innertubeConfig, videosFromData, channelsFromData, channelMeta, continuationToken, liveFromData } from './parse.mjs';
 import { parseYouTubeFeed, shortsPlaylist, longPlaylist } from '../src/lib/youtubeFeed.js';
 import { extractTikTokVideos, tiktokProfile, oembed as tiktokOembed, toRow as tiktokRow, idToDate } from '../scripts/tiktok.mjs';
 import { extractHashtags, cleanTags } from '../src/lib/platforms.js';
@@ -302,6 +302,98 @@ async function findTikTokUsers(query, diag) {
     }),
   );
   return [...new Set(lists.flat())];
+}
+
+// ── Live now ───────────────────────────────────────────────
+// YouTube's search with its "Live" filter, for a few broad subjects (or yours):
+// streams on air right now, the most-watched first.
+const LIVE_FILTER = 'EgJAAQ==';
+const LIVE_SUBJECTS = ['live', 'gaming live', 'news live', 'music live', 'sports live', 'live cam'];
+
+export async function liveNow(q) {
+  const query = cleanQuery(q);
+  const subjects = query ? [query, `${query} live`] : LIVE_SUBJECTS;
+  const pages = await mapLimit(subjects, 3, (s) => innertube('search', { query: s, params: LIVE_FILTER }).catch(() => null));
+  const seen = new Set();
+  const lives = [];
+  for (const data of pages) {
+    for (const v of data ? liveFromData(data) : []) {
+      if (seen.has(v.video_id) || !v.creator) continue;
+      seen.add(v.video_id);
+      lives.push({
+        platform: 'youtube',
+        format: 'live',
+        video_id: v.video_id,
+        channel_id: v.channel_id || undefined,
+        handle: v.handle || undefined,
+        title: String(v.title || '').slice(0, 300),
+        creator: String(v.creator).slice(0, 100),
+        viewers: v.viewers || 0,
+      });
+    }
+  }
+  lives.sort((a, b) => b.viewers - a.viewers);
+  return { lives: lives.slice(0, 60) };
+}
+
+// ── TikTok LIVE ────────────────────────────────────────────
+// TikTok's list of who's live needs a signed request, which Spectax doesn't forge.
+// Instead: the public live pages of accounts that often go live (news channels,
+// streamers, sport), then TikTok's public "is this room still on" and room info.
+export const TIKTOK_LIVE_ACCOUNTS = [
+  'aljazeeraenglish', 'skynews', 'euronews', 'abcnews', 'nbcnews', 'cbsnews', 'dwnews', 'france24_english', 'trtworld', 'bbcnews',
+  'cnn', 'foxnews', 'dailymail', 'tiktok', 'tiktoklive_us', 'nba', 'espn', 'ishowspeed', 'kaicenat', 'jynxzi',
+  'adinross', 'ninja', 'valkyrae', 'ibai', 'loud_coringa', 'zachking', 'mrbeast', 'gordonramsayofficial', 'nasa', 'natgeo',
+];
+const WEBCAST = 'https://webcast.tiktok.com/webcast/room';
+const isUrl = (v) => typeof v === 'string' && /^https:\/\//.test(v);
+// A string, or the first of a list / quality map (HD before full HD: lighter for phones and TVs)
+const firstUrl = (o) => {
+  if (isUrl(o)) return o;
+  if (!o || typeof o !== 'object') return null;
+  for (const q of ['HD1', 'SD1', 'SD2', 'FULL_HD1']) if (isUrl(o[q])) return o[q];
+  return Object.values(o).find(isUrl) || null;
+};
+
+export async function tiktokLive() {
+  const rooms = (
+    await mapLimit(TIKTOK_LIVE_ACCOUNTS, 8, async (user) => {
+      try {
+        const { ok, text } = await fetchText(`https://www.tiktok.com/@${user}/live`, { timeout: 8000 });
+        const room = ok ? text.match(/"roomId":"(\d{8,25})"/)?.[1] : null;
+        return room ? { user, room } : null;
+      } catch {
+        return null;
+      }
+    })
+  ).filter(Boolean);
+  if (!rooms.length) return { lives: [] };
+  const { text } = await fetchText(`${WEBCAST}/check_alive/?aid=1988&room_ids=${rooms.map((r) => r.room).join(',')}`, { timeout: 8000 });
+  const alive = new Set((JSON.parse(text).data || []).filter((d) => d.alive).map((d) => String(d.room_id_str || d.room_id)));
+  const on = rooms.filter((r) => alive.has(r.room)).slice(0, 8);
+  const lives = await mapLimit(on, 4, async ({ user, room }) => {
+    try {
+      const info = JSON.parse((await fetchText(`${WEBCAST}/info/?aid=1988&room_id=${room}`, { timeout: 8000 })).text).data || {};
+      if (info.status !== 2) return null;
+      const pull = info.stream_url || {};
+      const hls = firstUrl(pull.hls_pull_url) || firstUrl(pull.hls_pull_url_map);
+      const flv = firstUrl(pull.flv_pull_url);
+      if (!hls && !flv) return null;
+      return {
+        platform: 'tiktok',
+        format: 'live',
+        video_id: room,
+        creator: `@${user}`,
+        title: String(info.title || `${info.owner?.nickname || user} LIVE`).slice(0, 300),
+        viewers: Number(info.user_count) || 0,
+        thumbnail_url: firstUrl(info.cover?.url_list) || null,
+        stream: { hls: hls || null, flv: flv || null },
+      };
+    } catch {
+      return null;
+    }
+  });
+  return { lives: lives.filter(Boolean).sort((a, b) => b.viewers - a.viewers) };
 }
 
 // ── Search ─────────────────────────────────────────────────
