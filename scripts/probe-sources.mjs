@@ -225,22 +225,30 @@ async function probeXCors() {
 async function probeXSearch() {
   const tokenFor = (id) => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
   const all = [];
-  for (const [label, q] of [
-    ['ddg NASA', 'site:x.com/NASA/status'],
-    ['ddg Rainmaker1973', 'site:x.com/Rainmaker1973/status'],
-    ['ddg wonderofscience video', 'site:x.com wonderofscience status video'],
-    ['ddg twitter.com SpaceX', 'site:twitter.com/SpaceX/status'],
-  ]) {
-    for (const [engine, url] of [
-      ['ddg', `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`],
-      ['ddg lite', `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`],
-      ['bing', `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en&cc=GB&count=50`],
-    ]) {
-      const r = await get(url, { timeout: 10000 });
-      const ids = uniq([...decodeURIComponent(r.text).matchAll(/(?:x|twitter)\.com\/(\w{1,15})\/status(?:es)?\/(\d{10,25})/g)].map((m) => `${m[1]}/${m[2]}`));
-      say(`x search ${label} ${engine}`, `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms, ${r.text.length} bytes, ${ids.length} posts: ${ids.slice(0, 8).join(' ')}`);
-      all.push(...ids.map((x) => x.split('/')[1]));
+  const since = new Date(Date.now() - 20 * 86400e3).toISOString().slice(0, 10).replace(/-/g, '');
+  const grab = (text) => {
+    let t = text;
+    try {
+      t = decodeURIComponent(text);
+    } catch {
+      /* keep it as it is */
     }
+    return uniq([...t.matchAll(/(?:x|twitter)\.com\/(\w{1,15})\/status(?:es)?\/(\d{10,25})/g)].map((m) => `${m[1]}/${m[2]}`));
+  };
+  for (const [label, url] of [
+    ['wayback NASA', `https://web.archive.org/cdx/search/cdx?url=x.com/NASA/status/*&output=json&from=${since}&limit=300&fl=original,timestamp&filter=statuscode:200&collapse=urlkey`],
+    ['wayback Rainmaker1973', `https://web.archive.org/cdx/search/cdx?url=x.com/Rainmaker1973/status/*&output=json&from=${since}&limit=300&fl=original,timestamp&collapse=urlkey`],
+    ['wayback twitter.com SpaceX', `https://web.archive.org/cdx/search/cdx?url=twitter.com/SpaceX/status/*&output=json&from=${since}&limit=300&fl=original,timestamp&collapse=urlkey`],
+    ['bing NASA', `https://www.bing.com/search?q=${encodeURIComponent('site:x.com/NASA/status')}&setlang=en&cc=GB&count=50`],
+    ['reddit domain', 'https://www.reddit.com/domain/x.com/top.json?t=day&limit=100'],
+    ['reddit old domain', 'https://old.reddit.com/domain/x.com/hot.json?limit=100'],
+    ['hn algolia', 'https://hn.algolia.com/api/v1/search_by_date?tags=story&query=x.com%20status&hitsPerPage=100'],
+    ['bluesky', 'https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=x.com&domain=x.com&limit=100&sort=latest'],
+  ]) {
+    const r = await get(url, { timeout: 15000 });
+    const ids = grab(r.text);
+    say(`x ids ${label}`, `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms, ${r.text.length} bytes, ${ids.length} posts: ${ids.slice(0, 6).join(' ')} … ${ids.slice(-3).join(' ')}`);
+    all.push(...ids.map((x) => x.split('/')[1]));
   }
   const ids = uniq(all);
   let shown = 0;
