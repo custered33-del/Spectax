@@ -154,7 +154,51 @@ async function probeTikTokLive() {
   }
 }
 
-for (const [name, fn] of [['X', probeX]]) {
+// ── TikTok LIVE: where to find more people who are live ──
+const CANDIDATES = [
+  'aljazeeraenglish', 'skynews', 'abcnews', 'nbcnews', 'cbsnews', 'trtworld', 'dwnews', 'france24_english', 'cgtnofficial', 'wion',
+  'ndtv', 'reuters', 'apnews', 'nytimes', 'washingtonpost', 'guardian', 'itvnews', 'channel4news', 'gbnews', 'newsmax',
+  'ishowspeed', 'kaicenat', 'jynxzi', 'ninja', 'tfue', 'xqc', 'pokimane', 'sykkuno', 'dukedennis', 'fanum',
+  'stableronaldo', 'lacy', 'plaqueboymax', 'agent00', 'bigdawsstv', 'ibai', 'auronplay', 'elrubius', 'thegrefg', 'rivers_gg',
+  'loud_coringa', 'gaules', 'casimiro', 'tiktoklive', 'tiktoklive_us', 'tiktokgaming', 'tiktok_uk', 'livenation', 'nfl', 'nba',
+  'premierleague', 'ufc', 'wwe', 'f1', 'espn', 'bleacherreport', 'houseofhighlights', 'twitch', 'mrbeast', 'khaby.lame',
+];
+async function probeTikTokMore() {
+  for (const url of ['https://www.tiktok.com/live', 'https://www.tiktok.com/live/gaming', 'https://www.tiktok.com/explore']) {
+    const r = await get(url);
+    const rooms = uniq([...r.text.matchAll(/"roomId":"(\d{8,25})"/g)].map((m) => m[1]));
+    const users = uniq([...r.text.matchAll(/"uniqueId":"([\w.]{2,24})"/g)].map((m) => m[1]));
+    say(`tiktok page ${url}`, `HTTP ${r.status} ${r.error || ''} in ${r.ms} ms, ${r.text.length} bytes, ${rooms.length} roomIds, ${users.length} users: ${users.slice(0, 12).join(',')}; scripts: ${uniq([...r.text.matchAll(/<script id="([\w-]+)"/g)].map((m) => m[1])).join(',')}`);
+  }
+  const found = [];
+  let extraUsers = [];
+  const t0 = Date.now();
+  await Promise.all(
+    Array.from({ length: 8 }, async (_, w) => {
+      for (let i = w; i < CANDIDATES.length; i += 8) {
+        const u = CANDIDATES[i];
+        const r = await get(`https://www.tiktok.com/@${u}/live`, { timeout: 10000 });
+        const room = r.text.match(/"roomId":"(\d{8,25})"/)?.[1];
+        const others = uniq([...r.text.matchAll(/"uniqueId":"([\w.]{2,24})"/g)].map((m) => m[1])).filter((x) => x.toLowerCase() !== u.toLowerCase());
+        extraUsers.push(...others);
+        if (room) found.push({ u, room });
+      }
+    }),
+  );
+  say('tiktok candidates', `${found.length}/${CANDIDATES.length} pages had a roomId in ${Date.now() - t0} ms; no room: ${CANDIDATES.filter((c) => !found.some((f) => f.u === c)).join(',')}`);
+  extraUsers = uniq(extraUsers);
+  say('tiktok other users on live pages', `${extraUsers.length}: ${extraUsers.slice(0, 40).join(',')}`);
+  const a = await get(`https://webcast.tiktok.com/webcast/room/check_alive/?aid=1988&room_ids=${found.map((f) => f.room).join(',')}`);
+  let alive = [];
+  try {
+    alive = (JSON.parse(a.text).data || []).filter((d) => d.alive).map((d) => String(d.room_id_str || d.room_id));
+  } catch {
+    /* not json */
+  }
+  say('tiktok candidates live now', `HTTP ${a.status}: ${alive.length} live: ${found.filter((f) => alive.includes(f.room)).map((f) => f.u).join(',')}`);
+}
+
+for (const [name, fn] of [['TikTok more', probeTikTokMore]]) {
   try {
     await fn();
   } catch (err) {
