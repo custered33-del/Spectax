@@ -445,6 +445,8 @@ function ScrollSlide({
   const [ttPlaying, setTtPlaying] = useState(null);
   const [ttFailed, setTtFailed] = useState(false);
   const [ttGesture, setTtGesture] = useState(false);
+  const [ttReady, setTtReady] = useState(false);
+  const ttFreshDone = useRef(false);
   const [burst, setBurst] = useState(null);
   const tapTimer = useRef(null);
   const lastTap = useRef(0);
@@ -456,19 +458,25 @@ function ScrollSlide({
     if (!active) {
       setTtPlaying(null);
       setTtGesture(false);
+      ttFreshDone.current = false;
     }
   }, [active]);
 
   // TikTok's player can be refused even a silent start → bring back its own start
-  // screen and let a tap in the middle reach its play button
+  // screen (once) and let a tap in the middle reach its play button. Counted from
+  // when its player is ready, not from the swipe: on mobile data it can take a while
+  // to load, and reloading it then would only start the wait over.
   useEffect(() => {
-    if (!isTikTok || !active || !visible || paused || ttFailed || ttPlaying) return undefined;
+    if (!isTikTok || !active || !visible || paused || ttFailed || ttPlaying || !ttReady) return undefined;
     const t = setTimeout(() => {
       setTtGesture(true);
-      ttRef?.current?.fresh();
+      if (!ttFreshDone.current) {
+        ttFreshDone.current = true;
+        ttRef?.current?.fresh();
+      }
     }, 3500);
     return () => clearTimeout(t);
-  }, [isTikTok, active, visible, paused, ttFailed, ttPlaying, ttRef]);
+  }, [isTikTok, active, visible, paused, ttFailed, ttPlaying, ttReady, ttRef]);
   useEffect(() => {
     if (ttPlaying) setTtGesture(false);
   }, [ttPlaying]);
@@ -533,6 +541,7 @@ function ScrollSlide({
               onMuteChange={onTtMute}
               onError={() => setTtFailed(true)}
               onStall={() => setTtFailed(true)}
+              onReady={setTtReady}
             />
           )}
 
@@ -540,6 +549,12 @@ function ScrollSlide({
             <div className="pointer-events-none absolute inset-0 z-[5] bg-ink" data-testid="tt-cover">
               <Thumb video={video} hiRes className="absolute inset-0 size-full" />
               {paused && <div className="absolute inset-0 bg-black/30" />}
+              {/* Still loading (TikTok's player can be slow on mobile data): show it's coming */}
+              {active && visible && !paused && !gesture && ttPlaying == null && (
+                <div className="absolute inset-0 grid place-items-center">
+                  <span className="size-9 animate-spin rounded-full border-2 border-white/15 border-t-white/80 [animation-delay:300ms]" />
+                </div>
+              )}
             </div>
           )}
 

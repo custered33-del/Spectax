@@ -24,6 +24,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
  *    player stuck), so it's loaded by the time you swipe to it.
  */
 const ORIGIN = 'https://www.tiktok.com';
+const STALL_MS = 20000;
 
 const FEED_PARAMS = {
   autoplay: 1, loop: 1, controls: 0, progress_bar: 0, play_button: 1, volume_control: 0,
@@ -36,7 +37,7 @@ const FULL_PARAMS = {
 };
 
 const TikTokPlayer = forwardRef(function TikTokPlayer(
-  { video, active, muted, variant, onPlayState, onMuteChange, onError, onStall, onProgress },
+  { video, active, muted, variant, onPlayState, onMuteChange, onError, onStall, onProgress, onReady },
   ref,
 ) {
   const frameRef = useRef(null);
@@ -65,11 +66,12 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
   const [startedActive] = useState(active);
   const everActive = useRef(active);
   const latest = useRef({});
-  latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall, onProgress };
+  latest.current = { active, muted, onPlayState, onMuteChange, onError, onStall, onProgress, onReady };
   // quiet: we muted it ourselves because it wouldn't start with sound
   // waitForTap: back on TikTok's start screen, waiting for a tap on its play button
   // ticks / lastTick: how often its clock moved, and when last (to tell a stopped player from a playing one)
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false });
+  // alive: the frame has said anything at all · ready: TikTok's player said it's ready
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false });
   const stallTimer = useRef(null);
   const resumeTimer = useRef(null);
   const startTimer = useRef(null);
@@ -94,9 +96,10 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       send('unMute');
       setTimeout(() => send('unMute'), 250);
     },
-    // Back to TikTok's own start screen, with sound, for a tap on its play button
+    // Back to TikTok's own start screen, with sound, for a tap on its play button.
+    // Not while it's still loading: that would throw the half-loaded player away.
     fresh: () => {
-      if (state.current.playing) return;
+      if (state.current.playing || !state.current.ready) return;
       state.current.quiet = false;
       state.current.waitForTap = true;
       reload();
@@ -108,6 +111,8 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     state.current.ticks = 0;
     state.current.playing = false;
     state.current.alive = false;
+    state.current.ready = false;
+    latest.current.onReady?.(false);
     const report = (playing) => {
       if (state.current.playing === playing) return;
       state.current.playing = playing;
@@ -120,6 +125,9 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     }, 500);
     const onMessage = (e) => {
       if (e.origin !== ORIGIN || e.source !== frameRef.current?.contentWindow) return;
+      // Anything from the frame (its "[tea-sdk]ready" comes first) means TikTok is there
+      state.current.alive = true;
+      clearTimeout(stallTimer.current);
       let data = e.data;
       if (typeof data === 'string') {
         try {
@@ -129,12 +137,12 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
         }
       }
       if (!data?.['x-tiktok-player']) return;
-      state.current.alive = true;
-      clearTimeout(stallTimer.current);
       const L = latest.current;
       switch (data.type) {
         case 'onPlayerReady':
+          state.current.ready = true;
           setReady(true);
+          L.onReady?.(true);
           break;
         case 'onStateChange':
           if (data.value === 1 && !L.active && !everActive.current) {
@@ -199,11 +207,12 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     };
   }, [video.video_id, reloads]);
 
-  // If the player never says hello while it's the one on screen (blocked / API change),
-  // let the parent move on. A player loading ahead of time has no deadline.
+  // If the player never says a word while it's the one on screen (blocked / API change),
+  // let the parent move on. On a phone's mobile data TikTok's player can take 8–10 s
+  // to say anything, so this waits a good while. A player loading ahead has no deadline.
   useEffect(() => {
     if (!active || ready) return undefined;
-    stallTimer.current = setTimeout(() => !state.current.alive && latest.current.onStall?.(), 9000);
+    stallTimer.current = setTimeout(() => !state.current.alive && latest.current.onStall?.(), STALL_MS);
     return () => clearTimeout(stallTimer.current);
   }, [active, ready, video.video_id, reloads]);
 
