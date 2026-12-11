@@ -16,13 +16,24 @@ const say = (t, m) => console.log(`::notice title=${t}::${String(m).replace(/\n/
 
 const ONLY_TIKTOK = JSON.stringify({ tiktok: true, shorts: false, youtube: false, twitch: false, lives: false, x: false });
 
-async function run(name, browserType, device) {
-  const browser = await browserType.launch();
+async function run(name, browserType, device, { args = [], slow = false, swipes = 0 } = {}) {
+  const browser = await browserType.launch({ args });
   const ctx = await browser.newContext({ ...device, serviceWorkers: 'block' });
   await ctx.addInitScript((sources) => {
     localStorage.setItem('spectax:allow-browser', '1');
     localStorage.setItem('spectax:sources', sources);
     window.__tt = [];
+    window.__frames = [];
+    new MutationObserver(() => {
+      for (const f of document.querySelectorAll('iframe[src*="tiktok.com/player"]')) {
+        if (f.__seen) continue;
+        f.__seen = performance.now();
+        const rec = { id: f.src.match(/v1\/(\d+)/)?.[1], added: Math.round(f.__seen), loaded: null, first: null, ready: null };
+        window.__frames.push(rec);
+        f.__rec = rec;
+        f.addEventListener('load', () => (rec.loaded = Math.round(performance.now() - f.__seen)));
+      }
+    }).observe(document, { childList: true, subtree: true });
     addEventListener(
       'message',
       (e) => {
@@ -39,11 +50,22 @@ async function run(name, browserType, device) {
           }
         }
         window.__tt.push({ t: Math.round(performance.now()), origin: e.origin, fromOurFrame, kind, data: JSON.stringify(d).slice(0, 160) });
+        const f = frames.find((x) => x.contentWindow === e.source);
+        if (f?.__rec) {
+          if (f.__rec.first == null) f.__rec.first = Math.round(performance.now() - f.__seen);
+          if (f.__rec.ready == null && /onPlayerReady/.test(JSON.stringify(d))) f.__rec.ready = Math.round(performance.now() - f.__seen);
+        }
       },
       true,
     );
   }, ONLY_TIKTOK);
   const page = await ctx.newPage();
+  if (slow) {
+    // A phone on an ordinary mobile connection: ~1.6 Mbit/s down, 150 ms each way, CPU 4x slower
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200000, uploadThroughput: 90000 });
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  }
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const docs = [];
@@ -75,6 +97,20 @@ async function run(name, browserType, device) {
     await page.screenshot({ path: `${OUT}/${name}-${n}.png` });
     say(`${name} after ${(n + 1) * 12}s`, JSON.stringify(st));
   }
+  for (let k = 0; k < swipes; k++) {
+    await page.evaluate(() => {
+      const el = document.querySelector('.snap-y');
+      el.scrollBy({ top: el.clientHeight, behavior: 'instant' });
+    });
+    await page.waitForTimeout(14000);
+    const st = await page.evaluate(() => ({
+      slide: Math.round(document.querySelector('.snap-y').scrollTop / document.querySelector('.snap-y').clientHeight),
+      cantPlay: document.body.innerText.includes('Can’t play this one here'),
+      tapToPlay: /Tap to play/.test(document.body.innerText),
+    }));
+    say(`${name} swipe ${k + 1}`, JSON.stringify(st));
+  }
+  say(`${name} frames`, JSON.stringify(await page.evaluate(() => window.__frames)));
   const log = await page.evaluate(() => window.__tt);
   const types = {};
   for (const m of log) {
@@ -120,17 +156,14 @@ async function bare(name, browserType, device) {
   await browser.close();
 }
 
-for (const [name, type, device] of [
-  ['iphone', webkit, devices['iPhone 14']],
-  ['android', chromium, devices['Pixel 7']],
+for (const [name, type, device, opts] of [
+  ['iphone', webkit, devices['iPhone 14'], { swipes: 3 }],
+  // Like a phone: slow mobile data, slower CPU, and no video may start by itself (iPhone Low Power Mode)
+  ['phone-slow', chromium, devices['Pixel 7'], { slow: true, swipes: 3, args: ['--autoplay-policy=user-gesture-required'] }],
+  ['phone-noautoplay', chromium, devices['Pixel 7'], { swipes: 2, args: ['--autoplay-policy=user-gesture-required'] }],
 ]) {
   try {
-    await bare(name, type, device);
-  } catch (err) {
-    say(`${name} bare crashed`, err?.stack || err);
-  }
-  try {
-    await run(name, type, device);
+    await run(name, type, device, opts);
   } catch (err) {
     say(`${name} crashed`, err?.stack || err);
   }
