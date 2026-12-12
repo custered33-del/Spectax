@@ -206,3 +206,20 @@ export const DeviceIcon = ({ kind, size = 20 }) => (
     {KIND_ICON[kind] || KIND_ICON.phone}
   </svg>
 );
+
+/** Connux: the open "C" with its dot (nav icon, follows the text colour). */
+export const ConnuxIcon = ({ size = 24, strokeWidth = 2.2 }) => (
+  <svg {...base(size, strokeWidth)}>
+    <path d="M19 11.39A7.03 7.03 0 1 1 12.61 5" />
+    <circle cx="16.97" cy="7.03" r="1.45" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** Connux app icon: white "C" on black. */
+export const ConnuxMark = ({ size = 28 }) => (
+  <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden className="shrink-0 rounded-[22%] ring-1 ring-white/15">
+    <rect width="512" height="512" rx="112" fill="#000" />
+    <path d="M 405.4 242.9 A 150 150 0 1 1 269.1 106.6" fill="none" stroke="#fff" strokeWidth="52" strokeLinecap="round" />
+    <circle cx="362.1" cy="149.9" r="30" fill="#fff" />
+  </svg>
+);

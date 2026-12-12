@@ -1,9 +1,9 @@
 import { NavLink } from 'react-router-dom';
-import { ScrollIcon, GridIcon, UserIcon } from './icons.jsx';
+import { ScrollIcon, GridIcon, UserIcon, ConnuxIcon } from './icons.jsx';
 
 const item = 'flex flex-1 flex-col items-center justify-center gap-1 pt-2 pb-1.5 text-[10px] font-medium tracking-wide transition-colors';
 
-/** Translucent bottom bar: Scroll · Grid · Profile. */
+/** Translucent bottom bar: Scroll · Grid · Connux · Profile. */
 export default function BottomNav() {
   const cls = ({ isActive }) => `${item} ${isActive ? 'text-white' : 'text-white/40 hover:text-white/70'}`;
   return (
@@ -16,6 +16,10 @@ export default function BottomNav() {
         <NavLink to="/explore" className={cls}>
           <GridIcon />
           Grid
+        </NavLink>
+        <NavLink to="/connux" className={cls}>
+          <ConnuxIcon />
+          Connux
         </NavLink>
         <NavLink to="/profile" className={cls}>
           <UserIcon />

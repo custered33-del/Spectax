@@ -192,3 +192,64 @@ test('Choose settings follow the account to every device, only known on/off valu
   await run(db, 'delete_account', { pass: P('c') }, { token });
   assert.equal(db.get('SELECT COUNT(*) AS n FROM prefs').n, 0);
 });
+
+// ── Connux link ──
+const b64u = (b) => Buffer.from(b).toString('base64url');
+async function connuxKeys() {
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const pub = b64u(await crypto.subtle.exportKey('raw', pair.publicKey));
+  // Signs a note the way Connux does (worker/src/links.ts).
+  const note = async (claim) => {
+    const body = b64u(new TextEncoder().encode(JSON.stringify(claim)));
+    const sig = await crypto.subtle.sign({ name: 'Ed25519' }, pair.privateKey, new TextEncoder().encode(body));
+    return `${body}.${b64u(sig)}`;
+  };
+  return { pub, note };
+}
+
+test('Connux link: only a real note for you, and only Friends see it', async () => {
+  const db = freshDb();
+  const { pub, note } = await connuxKeys();
+  const opts = (token) => ({ token, connuxKey: pub });
+  const a = (await run(db, 'signup', { username: 'ada', pass: P('a') })).body;
+  const b = (await run(db, 'signup', { username: 'ben', pass: P('b') })).body;
+  const c = (await run(db, 'signup', { username: 'cal', pass: P('c') })).body;
+  const claim = { app: 'spectax', sid: a.profile.id, cid: 'connuxada123', h: 'ada.cx', n: 'Ada', iat: Date.now() };
+
+  // Forged, someone else's, too old, from another app: all refused.
+  const good = await note(claim);
+  const [body] = good.split('.');
+  const forged = `${b64u(new TextEncoder().encode(JSON.stringify({ ...claim, h: 'evil' })))}.${good.split('.')[1]}`;
+  assert.equal((await run(db, 'connux_link', { note: forged }, opts(a.token))).status, 400);
+  assert.equal((await run(db, 'connux_link', { note: good }, opts(b.token))).status, 400, 'a note for Ada can’t link Ben');
+  assert.equal((await run(db, 'connux_link', { note: await note({ ...claim, iat: Date.now() - 20 * 60 * 1000 }) }, opts(a.token))).status, 400);
+  assert.equal((await run(db, 'connux_link', { note: await note({ ...claim, app: 'other' }) }, opts(a.token))).status, 400);
+  assert.equal((await run(db, 'connux_link', { note: `${body}.x` }, opts(a.token))).status, 400);
+  assert.equal((await run(db, 'connux_link', { note: good }, { token: a.token })).status, 400, 'the real Connux key doesn’t accept a test key’s note');
+
+  const linked = await run(db, 'connux_link', { note: good }, opts(a.token));
+  assert.equal(linked.status, 200);
+  assert.deepEqual(linked.body.connux, { handle: 'ada.cx', name: 'Ada' });
+  assert.deepEqual((await run(db, 'connux', {}, { token: a.token })).body.connux, { handle: 'ada.cx', name: 'Ada' });
+
+  // Ben and Ada Secore each other (Friends); Cal only Secores Ada.
+  await run(db, 'secore', { userId: b.profile.id, on: true }, { token: a.token });
+  await run(db, 'secore', { userId: a.profile.id, on: true }, { token: b.token });
+  await run(db, 'secore', { userId: a.profile.id, on: true }, { token: c.token });
+  const seenBy = async (t) => (await run(db, 'profile', { username: 'ada' }, { token: t })).body.profile.connux;
+  assert.deepEqual(await seenBy(b.token), { handle: 'ada.cx', name: 'Ada' }, 'a Friend sees it');
+  assert.equal(await seenBy(c.token), undefined, 'not a Friend: hidden');
+  assert.equal(await seenBy(null), undefined, 'signed out: hidden');
+  assert.deepEqual(await seenBy(a.token), { handle: 'ada.cx', name: 'Ada' }, 'you see your own');
+  const friendsOfBen = (await run(db, 'friends', {}, { token: b.token })).body.friends;
+  assert.deepEqual(friendsOfBen.find((f) => f.id === a.profile.id).connux, { handle: 'ada.cx', name: 'Ada' });
+  assert.ok(!JSON.stringify((await run(db, 'search_users', { q: 'ada' })).body).includes('ada.cx'), 'search never shows it');
+  assert.ok(!JSON.stringify((await run(db, 'social', { user: b.profile.id })).body).includes('ada.cx'), 'friend lists never show it');
+
+  // Unlink, and deleting the account removes it too.
+  assert.equal((await run(db, 'connux_unlink', {}, { token: a.token })).body.connux, null);
+  assert.equal(await seenBy(b.token), undefined);
+  await run(db, 'connux_link', { note: good }, opts(a.token));
+  await run(db, 'delete_account', { pass: P('a') }, { token: a.token });
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM connux').n, 0);
+});

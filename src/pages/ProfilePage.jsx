@@ -9,6 +9,7 @@ import VideoSections from '../components/VideoSections.jsx';
 import BottomSheet from '../components/BottomSheet.jsx';
 import DevicesSheet, { DeviceIcon } from '../components/DevicesSheet.jsx';
 import GetApps from '../components/GetApps.jsx';
+import { AddOnConnux, ConnuxLinkRow } from '../components/ConnuxLink.jsx';
 import ChooseSources from '../components/ChooseSources.jsx';
 import { PersonRow } from './FriendsFeed.jsx';
 import { BackIcon, MoreIcon, SaveIcon, IssIcon, SearchIcon, GoogleIcon } from '../components/icons.jsx';
@@ -129,8 +130,10 @@ export default function ProfilePage() {
           </dl>
 
           {!own && (
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <SecoreButton profile={profile} />
+              {/* Only Friends get their Connux (the server leaves it out for everyone else) */}
+              {profile.connux && <AddOnConnux connux={profile.connux} name={profile.display_name} />}
             </div>
           )}
           {own && profile.is_guest && auth.mode === 'supabase' && <GuestUpgrade />}
@@ -144,6 +147,7 @@ export default function ProfilePage() {
               <DeviceIcon kind="tv" size={18} /> Link a device
             </button>
           )}
+          {own && auth.mode === 'cloud' && <ConnuxLinkRow uid={profile.id} username={profile.username} />}
         </section>
       )}
 

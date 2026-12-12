@@ -73,7 +73,40 @@ export function migrate(db) {
     id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL)`);
   db.run('CREATE INDEX IF NOT EXISTS comments_video ON comments(video_id, created)');
   db.run('CREATE TABLE IF NOT EXISTS prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+  db.run(`CREATE TABLE IF NOT EXISTS connux (
+    user_id TEXT PRIMARY KEY, cid TEXT NOT NULL, handle TEXT NOT NULL, name TEXT NOT NULL, linked INTEGER NOT NULL)`);
 }
+
+// ── Connux ────────────────────────────────────────────────
+// Your Spectax account can be linked to your Connux account, so your Spectax Friends
+// get an "Add on Connux" button. Connux signs a note (Ed25519) saying which Connux
+// account said yes inside the Connux tab; this checks it with Connux's public key.
+// Only you and your Friends ever see your Connux username.
+export const CONNUX_KEY = '3-NFz3TqbvgiLKlsA0TWCraa9RsamPQ-_kYG67OcIlY';
+const CONNUX_MS = 15 * 60 * 1000; // a note is good for 15 minutes
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+
+export async function checkConnuxNote(note, { key = CONNUX_KEY, sid, now = Date.now() }) {
+  const parts = String(note || '').split('.');
+  if (parts.length !== 2 || !/^[\w-]{20,2000}$/.test(parts[0]) || !/^[\w-]{80,90}$/.test(parts[1])) return null;
+  try {
+    const k = await crypto.subtle.importKey('raw', unb64u(key), { name: 'Ed25519' }, false, ['verify']);
+    if (!(await crypto.subtle.verify({ name: 'Ed25519' }, k, unb64u(parts[1]), enc.encode(parts[0])))) return null;
+    const c = JSON.parse(new TextDecoder().decode(unb64u(parts[0])));
+    if (c.app !== 'spectax' || c.sid !== sid) return null;
+    if (!(c.iat <= now + 60 * 1000 && now - c.iat < CONNUX_MS)) return null;
+    if (!/^[a-z0-9]{6,40}$/.test(String(c.cid)) || !/^[a-z0-9_.]{2,32}$/.test(String(c.h))) return null;
+    return { cid: String(c.cid), handle: String(c.h), name: str(c.n, 60) || String(c.h) };
+  } catch {
+    return null;
+  }
+}
+const connuxOf = (db, uid) => {
+  const r = db.get('SELECT handle, name FROM connux WHERE user_id = ?', uid);
+  return r ? { handle: r.handle, name: r.name } : null;
+};
+const areFriends = (db, a, b) =>
+  !!(db.get('SELECT 1 AS x FROM secores WHERE follower = ? AND target = ?', a, b) && db.get('SELECT 1 AS x FROM secores WHERE follower = ? AND target = ?', b, a));
 
 /** Settings that follow you to every device. Only known keys, only true/false. */
 const SOURCE_KEYS = ['tiktok', 'shorts', 'youtube', 'twitch', 'lives', 'x'];
@@ -184,7 +217,7 @@ function profilesByIds(db, ids) {
 // ── Actions ───────────────────────────────────────────────
 const PUBLIC = new Set(['signup', 'login', 'link_start', 'link_poll', 'profile', 'reposts', 'social', 'comments', 'search_users', 'suggest']);
 
-export async function run(db, action, input = {}, { token, now = Date.now() } = {}) {
+export async function run(db, action, input = {}, { token, now = Date.now(), connuxKey = CONNUX_KEY } = {}) {
   const auth = await userFromToken(db, token, now);
   if (!PUBLIC.has(action) && !auth) return out(401, { error: 'Please sign in again', signed_out: true });
   const me = auth?.user;
@@ -236,6 +269,7 @@ export async function run(db, action, input = {}, { token, now = Date.now() } = 
         'DELETE FROM secores WHERE follower = ? OR target = ?',
         'DELETE FROM comments WHERE user_id = ?',
         'DELETE FROM prefs WHERE user_id = ?',
+        'DELETE FROM connux WHERE user_id = ?',
         'DELETE FROM users WHERE id = ?',
       ])
         db.run(sql, ...(sql.includes('OR') ? [me.id, me.id] : [me.id]));
@@ -358,8 +392,29 @@ export async function run(db, action, input = {}, { token, now = Date.now() } = 
     case 'friends': {
       const links = friendIds(db, me.id);
       const since = Object.fromEntries(links.map((l) => [l.id, iso(l.since)]));
-      return out(200, { friends: profilesByIds(db, links.map((l) => l.id)).map((p) => ({ ...p, since: since[p.id] })) });
+      return out(200, {
+        friends: profilesByIds(db, links.map((l) => l.id)).map((p) => {
+          const connux = connuxOf(db, p.id);
+          return { ...p, since: since[p.id], ...(connux ? { connux } : {}) };
+        }),
+      });
     }
+
+    // ── Connux ──
+    case 'connux':
+      return out(200, { connux: connuxOf(db, me.id) });
+    case 'connux_link': {
+      const c = await checkConnuxNote(input.note, { key: connuxKey, sid: me.id, now });
+      if (!c) return bad('Connux didn’t confirm that. Try linking again.');
+      db.run(
+        'INSERT INTO connux (user_id, cid, handle, name, linked) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET cid = excluded.cid, handle = excluded.handle, name = excluded.name, linked = excluded.linked',
+        me.id, c.cid, c.handle, c.name, now,
+      );
+      return out(200, { connux: connuxOf(db, me.id) });
+    }
+    case 'connux_unlink':
+      db.run('DELETE FROM connux WHERE user_id = ?', me.id);
+      return out(200, { connux: null });
     case 'friend_reposts': {
       const ids = friendIds(db, me.id).map((l) => l.id);
       if (!ids.length) return out(200, { reposts: [], videos: [] });
@@ -378,7 +433,10 @@ export async function run(db, action, input = {}, { token, now = Date.now() } = 
       const u = input.id
         ? RX.id.test(input.id) && db.get('SELECT * FROM users WHERE id = ?', input.id)
         : db.get('SELECT * FROM users WHERE username = ?', str(input.username, 20).toLowerCase());
-      return u ? out(200, { profile: profile(u) }) : out(404, { error: 'No such user' });
+      if (!u) return out(404, { error: 'No such user' });
+      // Their Connux username: only for them and their Friends.
+      const connux = me && (me.id === u.id || areFriends(db, me.id, u.id)) ? connuxOf(db, u.id) : null;
+      return out(200, { profile: { ...profile(u), ...(connux ? { connux } : {}) } });
     }
     case 'update_profile': {
       const name = input.display_name !== undefined ? str(input.display_name, 40) : me.name;
@@ -458,6 +516,7 @@ export const ACTIONS = new Set([
   ...PUBLIC,
   'me', 'logout', 'password', 'delete_account', 'devices', 'device_remove', 'link_approve', 'state', 'interaction', 'secore', 'import_local', 'set_prefs',
   'friends', 'friend_reposts', 'update_profile', 'add_comment', 'delete_comment',
+  'connux', 'connux_link', 'connux_unlink',
 ]);
 
 /** SQL adapter for a Cloudflare Durable Object's storage.sql. */

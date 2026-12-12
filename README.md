@@ -185,6 +185,17 @@ Accounts are part of the Cloudflare Worker (`server/accounts.mjs`), stored in a 
 - **Windows (`apps/windows`, Electron):** an installer, `Spectax-Setup.exe`, from the apps release (*Settings → Spectax on your TV and computer → Download*). It isn't code-signed, so Windows SmartScreen asks once: *More info → Run anyway*. F11 toggles full screen.
 - **Signing the TV app:** without secrets each build gets its own debug key, so a newer build only installs after removing the old one. The app just opens the live site, so it rarely needs updating. For updates in place, add the repo secrets `ANDROID_KEYSTORE_B64` (base64 of a `.jks` with key alias `spectax`) and `ANDROID_KEYSTORE_PASSWORD`.
 
+## 2e. Connux
+
+The **Connux** tab is [Connux](https://connux-app.image-gen-cloud.workers.dev), the private chat app, running inside Spectax.
+
+- **It's Connux itself**, in a frame from Connux's own address (`/embed`). Your Connux keys and messages stay inside Connux and are end-to-end encrypted: Spectax's code can't read them. Only Spectax's address (`custered33-del.github.io`) is allowed to show Connux this way.
+- **Log in** with a Connux username and password (multi-device accounts) or email. Device accounts aren't offered inside Spectax, because they live in one app on one phone. In the Connux app, go to *Settings → Make multi-device* first. New people can sign up with email right there.
+- **Stays open:** the tab loads the first time you open it and stays loaded (hidden) on other tabs, so it stays unlocked and chats keep coming in. Notifications still come from the Connux app itself.
+- **Link Connux** (Profile, Spectax accounts only): Connux asks you first, then signs a note (Ed25519) saying which Connux account said yes. The server (`connux_link`) checks it with Connux's public key (`CONNUX_KEY` in `server/accounts.mjs`) and that it's for you and less than 15 minutes old. **Unlink** any time.
+- **Add on Connux:** only your **Friends** (mutual Secores) see your Connux username: on your profile and in their Friends list. Never in search, suggestions or anyone else's lists. Tapping it adds you on Connux and opens a chat. Your first message is a request until they accept, like anywhere in Connux.
+- **Local testing:** `VITE_CONNUX_URL` points the tab at another Connux (for example a local one). That Connux must be built with `VITE_EMBED_PARENTS` set to this app's address.
+
 ## 3. Supabase setup (optional, instead of Spectax accounts)
 
 1. Create a project at [supabase.com](https://supabase.com) (the Free plan is fine).

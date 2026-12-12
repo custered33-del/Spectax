@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useUI } from '../context/UIContext.jsx';
 import Avatar from './Avatar.jsx';
 import Thumb from './Thumb.jsx';
-import { GridIcon, Logo, PlatformDot, ScrollIcon } from './icons.jsx';
+import { ConnuxIcon, GridIcon, Logo, PlatformDot, ScrollIcon } from './icons.jsx';
 import { useNowPlaying } from '../lib/nowPlaying.js';
 import { platformLabel } from '../lib/platforms.js';
 import { compact } from '../lib/format.js';
@@ -67,6 +67,9 @@ export function SideRail() {
       </NavLink>
       <NavLink to="/friends" className={item}>
         <FriendsIcon /> Friends
+      </NavLink>
+      <NavLink to="/connux" className={item}>
+        <ConnuxIcon /> Connux
       </NavLink>
       <NavLink to="/profile" className={item}>
         <Avatar profile={auth.profile} size={24} /> Profile

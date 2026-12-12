@@ -11,6 +11,7 @@ import ChannelPage from './pages/ChannelPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import BottomNav from './components/BottomNav.jsx';
+import ConnuxDock from './components/ConnuxDock.jsx';
 import InfoDrawer from './components/InfoDrawer.jsx';
 import CommentsSheet from './components/CommentsSheet.jsx';
 import Toasts from './components/Toasts.jsx';
@@ -69,6 +70,10 @@ function Shell() {
   const { toast, full, wide, tv } = useUI();
   const location = useLocation();
   const navigate = useNavigate();
+  const [connuxOpened, setConnuxOpened] = useState(false);
+  useEffect(() => {
+    if (location.pathname === '/connux') setConnuxOpened(true);
+  }, [location.pathname]);
 
   // Big-screen and TV classes on <html> (styles in index.css)
   useEffect(() => {
@@ -114,6 +119,7 @@ function Shell() {
 
   const inPlayer = location.pathname.startsWith('/watch/');
   const feedRoute = location.pathname === '/';
+  const connuxRoute = location.pathname === '/connux';
 
   // The same tree in every layout (only classes change), so the feed never restarts
   return (
@@ -124,7 +130,7 @@ function Shell() {
     <Frame size={!wide ? 'phone' : feedRoute ? 'feed' : 'page'}>
       {/* Scroll stays mounted on every tab (hidden + paused) so its player, sound permission and place survive */}
       <ScrollFeed visible={location.pathname === '/'} />
-      <main className={location.pathname === '/' ? 'hidden' : 'h-full'}>
+      <main className={feedRoute || connuxRoute ? 'hidden' : 'h-full'}>
         <Routes>
           <Route path="/" element={null} />
           <Route path="/explore" element={<ExploreGrid />} />
@@ -132,10 +138,13 @@ function Shell() {
           <Route path="/watch/:id" element={<WatchPage />} />
           <Route path="/c/:platform/:id" element={<ChannelPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/connux" element={null} />
           <Route path="/u/:username" element={<ProfilePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      {/* Connux: loads the first time you open its tab, then stays (hidden) so chats keep coming in */}
+      {connuxOpened && <ConnuxDock visible={connuxRoute} />}
       {!inPlayer && !wide && !(full && feedRoute) && <BottomNav />}
       <InfoDrawer />
       <CommentsSheet />
