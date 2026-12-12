@@ -169,7 +169,8 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
   });
   page.on('requestfailed', (r) => /tiktok/.test(r.url()) && docs.push(`FAILED ${r.failure()?.errorText} ${r.url().slice(0, 100)}`));
 
-  await page.goto(SITE, { waitUntil: 'domcontentloaded' });
+  // A fresh address, so GitHub's cache can't hand over the version before the last deploy
+  await page.goto(`${SITE}?probe=${Date.now()}`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Start watching' }).click({ timeout: 20000 });
   await page.locator('section[aria-label]').first().waitFor({ timeout: 20000 });
   for (let n = 0; n < 3; n++) {
