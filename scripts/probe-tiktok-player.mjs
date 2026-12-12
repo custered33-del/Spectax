@@ -103,12 +103,26 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
       el.scrollBy({ top: el.clientHeight, behavior: 'instant' });
     });
     await page.waitForTimeout(14000);
-    const st = await page.evaluate(() => ({
-      slide: Math.round(document.querySelector('.snap-y').scrollTop / document.querySelector('.snap-y').clientHeight),
-      cantPlay: document.body.innerText.includes('Can’t play this one here'),
-      tapToPlay: /Tap to play/.test(document.body.innerText),
-    }));
-    say(`${name} swipe ${k + 1}`, JSON.stringify(st));
+    const look = () =>
+      page.evaluate(() => {
+        const el = document.querySelector('.snap-y');
+        const i = Math.round(el.scrollTop / el.clientHeight);
+        const s = el.querySelectorAll('section')[i];
+        return {
+          slide: i,
+          cantPlay: document.body.innerText.includes('Can’t play this one here'),
+          tapToPlay: /Tap to play/.test(document.body.innerText),
+          spinner: Boolean(s?.querySelector('[data-testid="tt-cover"] .animate-spin')),
+          playing: !s?.querySelector('[data-testid="tt-cover"]'),
+        };
+      });
+    const st = await look();
+    // stuck asking for a tap? tap the middle (TikTok's play button), as a person would
+    if (st.tapToPlay) {
+      await page.mouse.click(device.viewport.width / 2, device.viewport.height / 2);
+      await page.waitForTimeout(4000);
+    }
+    say(`${name} swipe ${k + 1}`, `${JSON.stringify(st)}${st.tapToPlay ? ` → after a tap ${JSON.stringify(await look())}` : ''}`);
   }
   say(`${name} frames`, JSON.stringify(await page.evaluate(() => window.__frames)));
   const log = await page.evaluate(() => window.__tt);
