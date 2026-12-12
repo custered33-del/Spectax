@@ -37,6 +37,8 @@ const BLOCKED = new Set([3001, 3002]);
 let soundBlocked = false;
 // How soon after turning the sound up a stop counts as the browser's doing
 const SOUND_STOP_MS = 1500;
+// "Playing", but its clock hasn't moved at all for this long: stuck loading
+const FROZEN_START_MS = 10000;
 
 const FEED_PARAMS = {
   autoplay: 1, loop: 1, controls: 0, progress_bar: 0, play_button: 1, volume_control: 0,
@@ -85,7 +87,8 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
   // alive: the frame has said anything at all · ready: TikTok's player said it's ready
   // buffering: its last word was "loading" · quietAt: when the silent start was sent
   // soundAt / pausedAt: when we last turned its sound up / paused it · soundStops: how often the browser stopped it for that
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false, triedQuiet: false, buffering: false, quietAt: 0, soundAt: 0, pausedAt: 0, soundStops: 0 });
+  // startedAt: when it said "playing" before its clock ever moved · frozenReloads: reloads for that
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false, triedQuiet: false, buffering: false, quietAt: 0, soundAt: 0, pausedAt: 0, soundStops: 0, startedAt: 0, frozenReloads: 0 });
   const stallTimer = useRef(null);
   const tapTimer = useRef(null);
   const resumeTimer = useRef(null);
@@ -184,9 +187,16 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       latest.current.onPlayState?.(playing);
     };
     // A clock that stopped means it stopped, whatever it said last
+    state.current.startedAt = 0;
     const watch = setInterval(() => {
       const st = state.current;
       if (st.playing && st.ticks >= 2 && Date.now() - st.lastTick > 1500) report(false);
+      // Says it's playing, but its clock never started (stuck loading, seen on TikTok): load it again, once
+      if (st.playing && st.ticks < 2 && st.startedAt && latest.current.active && Date.now() - st.startedAt > FROZEN_START_MS && st.frozenReloads < 1) {
+        st.frozenReloads += 1;
+        st.startedAt = 0;
+        reload();
+      }
     }, 500);
     const onMessage = (e) => {
       if (e.origin !== ORIGIN || e.source !== frameRef.current?.contentWindow) return;
@@ -225,6 +235,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
           if (data.value === 1) {
             state.current.autoReloads = 0;
             state.current.lastTick = Date.now();
+            if (state.current.ticks < 2 && !state.current.startedAt) state.current.startedAt = Date.now();
             clearTimeout(resumeTimer.current);
             clearTimeout(startTimer.current);
             clearTimeout(tapTimer.current);
