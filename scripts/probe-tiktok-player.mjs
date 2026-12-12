@@ -16,6 +16,57 @@ const say = (t, m) => console.log(`::notice title=${t}::${String(m).replace(/\n/
 
 const ONLY_TIKTOK = JSON.stringify({ tiktok: true, shorts: false, youtube: false, twitch: false, lives: false, x: false });
 
+// Inside TikTok's player on the slide on screen: is its video paused / loading / broken,
+// what is under the middle of the screen (where a person taps), and where are its buttons
+async function inside(page, device) {
+  const cx = device.viewport.width / 2;
+  const cy = device.viewport.height / 2;
+  const top = await page.evaluate(([x, y]) => {
+    const el = document.querySelector('.snap-y');
+    const i = Math.round(el.scrollTop / el.clientHeight);
+    const s = el.querySelectorAll('section')[i];
+    const f = s?.querySelector('iframe[src*="tiktok.com/player"]');
+    const at = document.elementFromPoint(x, y);
+    const r = f?.getBoundingClientRect();
+    const mine = window.__tt.filter((m) => f && m.src === f.contentWindow);
+    return {
+      atMiddle: at ? `${at.tagName.toLowerCase()}${at.dataset.testid ? `[${at.dataset.testid}]` : ''}` : null,
+      frame: r ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } : null,
+      states: mine.filter((m) => /onStateChange|onPlayerError|onPlayerReady/.test(m.data)).slice(-6).map((m) => `${m.t}:${(m.data.match(/"type":"(\w+)"/) || [])[1]}=${(m.data.match(/"value":(\d+|\{[^}]*\})/) || [])[1] ?? ''}`),
+    };
+  }, [cx, cy]);
+  const handle = await page.evaluateHandle(() => {
+    const el = document.querySelector('.snap-y');
+    const i = Math.round(el.scrollTop / el.clientHeight);
+    return el.querySelectorAll('section')[i]?.querySelector('iframe[src*="tiktok.com/player"]') || null;
+  });
+  const frame = await handle.asElement()?.contentFrame();
+  if (!frame || !top.frame) return { top, inner: null };
+  const inner = await frame
+    .evaluate(([x, y]) => {
+      const desc = (e) => {
+        if (!e) return null;
+        const cls = String(e.className?.baseVal ?? e.className ?? '').split(/\s+/).filter(Boolean).slice(0, 2).join('.');
+        const label = e.getAttribute?.('aria-label') || e.getAttribute?.('data-e2e') || '';
+        return `${e.tagName.toLowerCase()}${cls ? `.${cls}` : ''}${label ? `[${label}]` : ''}`;
+      };
+      const chain = [];
+      for (let e = document.elementFromPoint(x, y); e && chain.length < 4; e = e.parentElement) chain.push(desc(e));
+      const videos = [...document.querySelectorAll('video')].map((v) => ({
+        paused: v.paused, muted: v.muted, t: Number(v.currentTime.toFixed(2)), ready: v.readyState, net: v.networkState,
+        err: v.error ? v.error.code : null, src: Boolean(v.currentSrc), auto: v.autoplay,
+      }));
+      const clickable = [...document.querySelectorAll('button, [role="button"], [class*="play" i], [class*="Play"], svg')]
+        .map((e) => [e, e.getBoundingClientRect()])
+        .filter(([, r]) => r.width > 8 && r.height > 8 && r.bottom > 0 && r.right > 0)
+        .slice(0, 8)
+        .map(([e, r]) => `${desc(e)}@${Math.round(r.x + r.width / 2)},${Math.round(r.y + r.height / 2)}`);
+      return { size: `${innerWidth}x${innerHeight}`, videos, middle: chain, clickable, text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 100) };
+    }, [cx - top.frame.x, cy - top.frame.y])
+    .catch((e) => ({ failed: String(e).slice(0, 120) }));
+  return { top, inner };
+}
+
 async function run(name, browserType, device, { args = [], slow = false, swipes = 0 } = {}) {
   const browser = await browserType.launch({ args });
   const ctx = await browser.newContext({ ...device, serviceWorkers: 'block' });
@@ -50,6 +101,7 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
           }
         }
         window.__tt.push({ t: Math.round(performance.now()), origin: e.origin, fromOurFrame, kind, data: JSON.stringify(d).slice(0, 160) });
+        Object.defineProperty(window.__tt[window.__tt.length - 1], 'src', { value: e.source, enumerable: false });
         const f = frames.find((x) => x.contentWindow === e.source);
         if (f?.__rec) {
           if (f.__rec.first == null) f.__rec.first = Math.round(performance.now() - f.__seen);
@@ -96,6 +148,7 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
     });
     await page.screenshot({ path: `${OUT}/${name}-${n}.png` });
     say(`${name} after ${(n + 1) * 12}s`, JSON.stringify(st));
+    say(`${name} inside after ${(n + 1) * 12}s`, JSON.stringify(await inside(page, device)));
   }
   for (let k = 0; k < swipes; k++) {
     await page.evaluate(() => {
@@ -117,6 +170,7 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
         };
       });
     const st = await look();
+    say(`${name} inside swipe ${k + 1}`, JSON.stringify(await inside(page, device)));
     // stuck asking for a tap? tap the middle (TikTok's play button), as a person would
     if (st.tapToPlay) {
       await page.mouse.click(device.viewport.width / 2, device.viewport.height / 2);
@@ -155,6 +209,7 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
     const after = await look();
     await page.screenshot({ path: `${OUT}/${name}-tap${k}.png` });
     say(`${name} tap ${k}`, `before ${JSON.stringify(before)} → after ${JSON.stringify(after)}`);
+    say(`${name} inside after tap ${k}`, JSON.stringify(await inside(page, device)));
   }
   await browser.close();
 }
