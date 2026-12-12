@@ -14,7 +14,51 @@ const OUT = process.env.OUT || 'probe-shots';
 mkdirSync(OUT, { recursive: true });
 const say = (t, m) => console.log(`::notice title=${t}::${String(m).replace(/\n/g, ' ').slice(0, 1500)}`);
 
+// iPhone Low Power Mode: no video starts by itself, not even a silent one; only a tap
+// inside that video's own frame (a tap on the page around it doesn't count)
+const LOW_POWER = () => {
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    if (!navigator.userActivation?.isActive) return Promise.reject(new DOMException('needs a tap (Low Power Mode)', 'NotAllowedError'));
+    return play.call(this);
+  };
+  Object.defineProperty(HTMLMediaElement.prototype, 'autoplay', { configurable: true, get: () => false, set: () => {} });
+};
+const FEED = 'loop=1&controls=0&progress_bar=0&play_button=1&volume_control=0&fullscreen_button=0&timestamp=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0';
+
 const ONLY_TIKTOK = JSON.stringify({ tiktok: true, shorts: false, youtube: false, twitch: false, lives: false, x: false });
+
+// Playwright's evaluate counts as a tap for the frame it runs in, which would let a
+// blocked video start. In Chromium, read TikTok's frame through DevTools without one.
+async function quietEval(page, frame, fn, arg) {
+  if (page.context().browser().browserType().name() !== 'chromium') return frame.evaluate(fn, arg);
+  let cdp = await page.context().newCDPSession(frame).catch(() => null);
+  let contextId;
+  if (!cdp) {
+    // The frame runs in the page's own process: find its script context through the page
+    cdp = await page.context().newCDPSession(page);
+    const { frameTree } = await cdp.send('Page.getFrameTree');
+    const find = (t) => (t.frame.url === frame.url() ? t.frame.id : (t.childFrames || []).map(find).find(Boolean));
+    const frameId = find(frameTree);
+    const contexts = [];
+    cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
+    await cdp.send('Runtime.enable');
+    contextId = contexts.find((c) => c.auxData?.frameId === frameId && c.auxData?.isDefault)?.id;
+    if (!contextId) {
+      await cdp.detach().catch(() => {});
+      throw new Error('no script context for the frame');
+    }
+  }
+  try {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+      expression: `(${fn})(${JSON.stringify(arg)})`, returnByValue: true, userGesture: false, awaitPromise: true, ...(contextId ? { contextId } : {}),
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
 
 // Inside TikTok's player on the slide on screen: is its video paused / loading / broken,
 // what is under the middle of the screen (where a person taps), and where are its buttons
@@ -42,8 +86,7 @@ async function inside(page, device) {
   });
   const frame = await handle.asElement()?.contentFrame();
   if (!frame || !top.frame) return { top, inner: null };
-  const inner = await frame
-    .evaluate(([x, y]) => {
+  const inner = await quietEval(page, frame, ([x, y]) => {
       const desc = (e) => {
         if (!e) return null;
         const cls = String(e.className?.baseVal ?? e.className ?? '').split(/\s+/).filter(Boolean).slice(0, 2).join('.');
@@ -62,14 +105,14 @@ async function inside(page, device) {
         .slice(0, 8)
         .map(([e, r]) => `${desc(e)}@${Math.round(r.x + r.width / 2)},${Math.round(r.y + r.height / 2)}`);
       return { size: `${innerWidth}x${innerHeight}`, videos, middle: chain, clickable, text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 100) };
-    }, [cx - top.frame.x, cy - top.frame.y])
-    .catch((e) => ({ failed: String(e).slice(0, 120) }));
+    }, [cx - top.frame.x, cy - top.frame.y]).catch((e) => ({ failed: String(e).slice(0, 120) }));
   return { top, inner };
 }
 
-async function run(name, browserType, device, { args = [], slow = false, swipes = 0 } = {}) {
+async function run(name, browserType, device, { args = [], slow = false, swipes = 0, lowPower = false } = {}) {
   const browser = await browserType.launch({ args });
   const ctx = await browser.newContext({ ...device, serviceWorkers: 'block' });
+  if (lowPower) await ctx.addInitScript(LOW_POWER);
   await ctx.addInitScript((sources) => {
     localStorage.setItem('spectax:allow-browser', '1');
     localStorage.setItem('spectax:sources', sources);
@@ -214,6 +257,70 @@ async function run(name, browserType, device, { args = [], slow = false, swipes 
   await browser.close();
 }
 
+// TikTok's own player alone, as the feed loads it, with and without autoplay: what is in
+// the middle of the screen (its play button?), and does a tap there start the video?
+async function startScreen(name, browserType, device, { args = [], lowPower = false } = {}) {
+  const browser = await browserType.launch({ args });
+  const ctx = await browser.newContext({ ...device, serviceWorkers: 'block' });
+  if (lowPower) await ctx.addInitScript(LOW_POWER);
+  const page = await ctx.newPage();
+  await page.goto(SITE, { waitUntil: 'domcontentloaded' });
+  const id = await page.evaluate(async () => {
+    const j = await (await fetch('catalog.json')).json();
+    const rows = j.videos || j;
+    const v = rows.find((r) => (r.platform || r.p) === 'tiktok');
+    return String(v.video_id || v.v);
+  });
+  await page.evaluate(() => {
+    window.__bare = [];
+    addEventListener('message', (e) => {
+      if (!/tiktok/.test(e.origin)) return;
+      const d = typeof e.data === 'string' ? e.data.slice(0, 40) : `${e.data?.type}=${JSON.stringify(e.data?.value ?? '').slice(0, 60)}`;
+      if (!/onCurrentTime|onVolumeChange/.test(d)) window.__bare.push(`${Math.round(performance.now())}:${d}`);
+    });
+  });
+  const look = async () => {
+    const f = await (await page.$('#f'))?.contentFrame();
+    if (!f) return null;
+    return quietEval(page, f, () => {
+        const desc = (e) => {
+          if (!e) return null;
+          const cls = String(e.className?.baseVal ?? e.className ?? '').split(/\s+/).filter(Boolean).slice(0, 1).join('.');
+          const label = e.getAttribute?.('aria-label') || '';
+          return `${e.tagName.toLowerCase()}${cls ? `.${cls}` : ''}${label ? `[${label}]` : ''}`;
+        };
+        const chain = [];
+        for (let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); e && chain.length < 3; e = e.parentElement) chain.push(desc(e));
+        const v = document.querySelector('video');
+        return {
+          video: v ? { paused: v.paused, muted: v.muted, t: Number(v.currentTime.toFixed(2)) } : null,
+          middle: chain,
+          buttons: [...document.querySelectorAll('button, [role="button"]')]
+            .map((e) => [e, e.getBoundingClientRect()])
+            .filter(([, r]) => r.width > 8 && r.height > 8)
+            .slice(0, 6)
+            .map(([e, r]) => `${desc(e)}@${Math.round(r.x + r.width / 2)},${Math.round(r.y + r.height / 2)}`),
+          text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 80),
+        };
+      }).catch((e) => ({ failed: String(e).slice(0, 100) }));
+  };
+  for (const autoplay of [0, 1]) {
+    await page.evaluate(([id, autoplay, feed]) => {
+      window.__bare.length = 0;
+      document.body.innerHTML = `<iframe id="f" src="https://www.tiktok.com/player/v1/${id}?autoplay=${autoplay}&${feed}" style="position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:9" allow="autoplay; fullscreen; encrypted-media; picture-in-picture"></iframe>`;
+    }, [id, autoplay, FEED]);
+    await page.waitForTimeout(9000);
+    say(`${name} autoplay=${autoplay}`, JSON.stringify({ ...(await look()), msgs: await page.evaluate(() => window.__bare.slice(-8)) }));
+    await page.screenshot({ path: `${OUT}/${name}-autoplay${autoplay}.png` });
+    await page.evaluate(() => (window.__bare.length = 0));
+    await page.mouse.click(device.viewport.width / 2, device.viewport.height / 2);
+    await page.waitForTimeout(4000);
+    say(`${name} autoplay=${autoplay} after a tap in the middle`, JSON.stringify({ ...(await look()), msgs: await page.evaluate(() => window.__bare.slice(0, 10)) }));
+    await page.screenshot({ path: `${OUT}/${name}-autoplay${autoplay}-tap.png` });
+  }
+  await browser.close();
+}
+
 // The bare embed, outside Spectax: does TikTok's player talk at all?
 async function bare(name, browserType, device) {
   const browser = await browserType.launch();
@@ -244,9 +351,20 @@ for (const [name, type, device, opts] of [
   // Like a phone: slow mobile data, slower CPU, and no video may start by itself (iPhone Low Power Mode)
   ['phone-slow', chromium, devices['Pixel 7'], { slow: true, swipes: 3, args: ['--autoplay-policy=user-gesture-required'] }],
   ['phone-noautoplay', chromium, devices['Pixel 7'], { swipes: 2, args: ['--autoplay-policy=user-gesture-required'] }],
+  ['phone-lowpower', chromium, devices['Pixel 7'], { swipes: 2, lowPower: true }],
 ]) {
   try {
     await run(name, type, device, opts);
+  } catch (err) {
+    say(`${name} crashed`, err?.stack || err);
+  }
+}
+for (const [name, type, device, opts] of [
+  ['start-lowpower', chromium, devices['Pixel 7'], { lowPower: true }],
+  ['start-iphone', webkit, devices['iPhone 14'], {}],
+]) {
+  try {
+    await startScreen(name, type, device, opts);
   } catch (err) {
     say(`${name} crashed`, err?.stack || err);
   }

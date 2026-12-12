@@ -464,18 +464,25 @@ function ScrollSlide({
 
   // TikTok's player can be refused even a silent start → bring back its own start
   // screen (once) and let a tap in the middle reach its play button. Counted from
-  // when its player is ready, not from the swipe: on mobile data it can take a while
-  // to load, and reloading it then would only start the wait over.
+  // when its player is ready, not from the swipe, and time it says it's still loading
+  // only counts a little: on mobile data that takes a while, and reloading it then
+  // would only start the wait over.
   useEffect(() => {
     if (!isTikTok || !active || !visible || paused || ttFailed || ttPlaying || !ttReady) return undefined;
-    const t = setTimeout(() => {
+    let idle = 0;
+    let total = 0;
+    const t = setInterval(() => {
+      total += 250;
+      if (!ttRef?.current?.busy?.()) idle += 250;
+      if (idle < 3500 && total < 10000) return;
+      clearInterval(t);
       setTtGesture(true);
       if (!ttFreshDone.current) {
         ttFreshDone.current = true;
         ttRef?.current?.fresh();
       }
-    }, 3500);
-    return () => clearTimeout(t);
+    }, 250);
+    return () => clearInterval(t);
   }, [isTikTok, active, visible, paused, ttFailed, ttPlaying, ttReady, ttRef]);
   useEffect(() => {
     if (ttPlaying) setTtGesture(false);

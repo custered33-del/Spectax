@@ -75,8 +75,10 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
   // waitForTap: back on TikTok's start screen, waiting for a tap on its play button
   // ticks / lastTick: how often its clock moved, and when last (to tell a stopped player from a playing one)
   // alive: the frame has said anything at all · ready: TikTok's player said it's ready
-  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false, triedQuiet: false });
+  // buffering: its last word was "loading" · quietAt: when the silent start was sent
+  const state = useRef({ playing: false, time: 0, seekOnReady: 0, quiet: false, autoReloads: 0, waitForTap: false, ticks: 0, lastTick: 0, alive: false, ready: false, triedQuiet: false, buffering: false, quietAt: 0 });
   const stallTimer = useRef(null);
+  const tapTimer = useRef(null);
   const resumeTimer = useRef(null);
   const startTimer = useRef(null);
 
@@ -90,9 +92,32 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     frameRef.current?.contentWindow?.postMessage({ 'x-tiktok-player': true, type, value }, ORIGIN);
   };
 
+  // Even the silent start was refused: ask for a tap. Not while it's still loading that
+  // start, and not straight away: TikTok reports one refusal for each start it tried (its own
+  // autoplay and ours), so a second one can be about the start before the silent one.
+  const askForTap = (delay) => {
+    clearTimeout(tapTimer.current);
+    tapTimer.current = setTimeout(() => {
+      tapTimer.current = null;
+      const st = state.current;
+      const L = latest.current;
+      if (st.playing || !L.active) return;
+      if (st.buffering) {
+        askForTap(1500);
+        return;
+      }
+      // A tap on its own play button counts as permission, sound included (safe now: it's not playing)
+      st.quiet = false;
+      if (!L.muted) send('unMute');
+      L.onNeedsTap?.();
+    }, delay);
+  };
+
   useImperativeHandle(ref, () => ({
     play: () => send('play'),
     pause: () => send('pause'),
+    // Still loading (TikTok said so): not a refusal, just slow
+    busy: () => state.current.buffering,
     mute: () => send('mute'),
     // Re-sent a moment later too: TikTok sometimes drops one sent while it's starting
     unMute: () => {
@@ -103,7 +128,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     // Back to TikTok's own start screen, with sound, for a tap on its play button.
     // Not while it's still loading: that would throw the half-loaded player away.
     fresh: () => {
-      if (state.current.playing || !state.current.ready) return;
+      if (state.current.playing || !state.current.ready || state.current.buffering) return;
       state.current.quiet = false;
       state.current.waitForTap = true;
       reload();
@@ -116,6 +141,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
     state.current.playing = false;
     state.current.alive = false;
     state.current.ready = false;
+    state.current.buffering = false;
     latest.current.onReady?.(false);
     const report = (playing) => {
       if (state.current.playing === playing) return;
@@ -149,6 +175,7 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
           L.onReady?.(true);
           break;
         case 'onStateChange':
+          state.current.buffering = data.value === 3;
           if (data.value === 1 && !L.active && !everActive.current) {
             // Loading ahead and it started anyway: keep it quiet and still until it's on screen
             send('mute');
@@ -160,6 +187,8 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
             state.current.lastTick = Date.now();
             clearTimeout(resumeTimer.current);
             clearTimeout(startTimer.current);
+            clearTimeout(tapTimer.current);
+            tapTimer.current = null;
             state.current.playing = false; // so report() always tells the parent
             report(true);
             // Started without sound although sound is on? Ask again now that it's playing.
@@ -202,17 +231,17 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
           const v = data.value || {};
           if (BLOCKED.has(v.errorCode) || /autoplay|playback/i.test(String(v.errorType || ''))) {
             if (!L.active || state.current.playing) break;
-            if (!state.current.quiet && !state.current.triedQuiet) {
+            if (!state.current.triedQuiet) {
               state.current.triedQuiet = true;
               state.current.quiet = true;
+              state.current.quietAt = Date.now();
               send('mute');
               send('play');
               L.onMuteChange?.(true);
-            } else {
-              // A tap on its own play button counts as permission, sound included
-              state.current.quiet = false;
-              if (!L.muted) send('unMute');
-              L.onNeedsTap?.();
+            } else if (!tapTimer.current) {
+              // Never turn the sound back on here: while the silent start is under way, that
+              // makes the browser stop it again (seen on TikTok: playing for 5 ms, then paused)
+              askForTap(Math.max(0, state.current.quietAt + 2000 - Date.now()));
             }
             break;
           }
@@ -227,6 +256,8 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       clearTimeout(stallTimer.current);
       clearTimeout(resumeTimer.current);
       clearTimeout(startTimer.current);
+      clearTimeout(tapTimer.current);
+      tapTimer.current = null;
       clearInterval(watch);
       window.removeEventListener('message', onMessage);
     };
