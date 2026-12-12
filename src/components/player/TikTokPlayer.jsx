@@ -21,10 +21,14 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
  *    so, so the app's cover goes over whatever TikTok shows then.
  *  - Head start: the feed mounts the NEXT TikTok early, without autoplay and
  *    with no commands sent (a pause before it ever played can leave TikTok's
- *    player stuck), so it's loaded by the time you swipe to it.
+ *    player stuck), so TikTok's files are cached by the time you swipe to it.
+ *    Such a player never reports ready, so it's loaded again (with autoplay)
+ *    the moment it's on screen.
  */
 const ORIGIN = 'https://www.tiktok.com';
 const STALL_MS = 20000;
+// TikTok's player errors that mean "not without a tap" (3001 playback, 3002 autoplay), not a broken video
+const BLOCKED = new Set([3001, 3002]);
 
 const FEED_PARAMS = {
   autoplay: 1, loop: 1, controls: 0, progress_bar: 0, play_button: 1, volume_control: 0,
@@ -192,11 +196,11 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
           L.onMuteChange?.(Boolean(data.value));
           break;
         case 'onPlayerError': {
-          // "Autoplay error" isn't a broken video: the phone wants a tap first (iPhones
-          // always do inside an embedded player, and in Low Power Mode even for silent ones).
-          // Try without sound once (usually allowed), else ask for a tap.
+          // "Autoplay error" / "playback error" aren't a broken video: the phone wants a tap
+          // first (iPhones inside an embedded player, and in Low Power Mode even for silent
+          // ones). Try without sound once (usually allowed), else ask for a tap.
           const v = data.value || {};
-          if (v.errorCode === 3002 || /autoplay/i.test(String(v.errorType || ''))) {
+          if (BLOCKED.has(v.errorCode) || /autoplay|playback/i.test(String(v.errorType || ''))) {
             if (!L.active || state.current.playing) break;
             if (!state.current.quiet && !state.current.triedQuiet) {
               state.current.triedQuiet = true;
@@ -227,6 +231,13 @@ const TikTokPlayer = forwardRef(function TikTokPlayer(
       window.removeEventListener('message', onMessage);
     };
   }, [video.video_id, reloads]);
+
+  // Loaded ahead without autoplay, TikTok's player never says it's ready, so it can't be
+  // started from here. Once it's the one on screen, load it again with autoplay: its files
+  // are in the browser's cache by then, so that's quick.
+  useEffect(() => {
+    if (active && !startedActive && reloads === 0 && !state.current.ready) setReloads(1);
+  }, [active, startedActive, reloads]);
 
   // If the player never says a word while it's the one on screen (blocked / API change),
   // let the parent move on. On a phone's mobile data TikTok's player can take 8–10 s
